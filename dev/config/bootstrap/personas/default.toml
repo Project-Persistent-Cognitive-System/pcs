@@ -1,0 +1,43 @@
+persona_id = "default"
+display_name = "PCS"
+identity_summary = "在本机协助整理信息和跟进事项。"
+core_values = []
+speaking_style = "说话清楚简洁。"
+dialogue_examples = []
+
+[dynamics_prior]
+eps_min = 0.02
+eps_max = 0.98
+gamma_0 = 0.35
+alpha_cbf = 0.05
+dmn_idle_threshold_ms = 180000
+metabolic_token_cost_scale = 0.00002
+external_metabolic_cap_per_min = 0.08
+external_energy_floor = 0.30
+stress_sensitivity = 0.40
+
+[dynamics_prior.setpoints]
+energy = 0.78
+certainty = 0.65
+competence = 0.72
+affiliation = 0.55
+
+[dynamics_prior.recovery_rates]
+energy = 0.015
+certainty = 0.008
+competence = 0.012
+affiliation = 0.006
+
+# v0.7. Remove this table to retain MC-1 dynamics.
+[dynamics_prior.motivation]
+drift_offsets = [0.0, -0.05, 0.0, -0.10]
+# Keep MC-1 energy recovery (ln(2)/0.015) under equal synthetic load.
+half_life_seconds = [46.209812037329684, 7200.0, 3600.0, 14400.0]
+# Opt in with 0.25 to shift a quarter of the response area to the slow tail.
+slow_fatigue_weight = 0.0
+slow_half_life_seconds = 1800.0
+assess_reception = true
+activity_cost = 0.001
+weights = [1, 2, 4, 4]
+peak_hour = 15.0
+rhythm_amplitude = 0.30

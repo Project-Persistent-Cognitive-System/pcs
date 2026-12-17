@@ -1,0 +1,53 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node / JS
+node_modules/
+dist/
+build/
+.next/
+
+# Rust Workspace
+/dev/target/
+/plugins/*/target/
+/cage-diagnostics.zip
+/dev/data/
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+control-auth.d/
+
+# Logs & Runtime Data
+*.log
+logs/
+tmp/
+.cache/
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# AOCI agent host integration (machine-bound; do not commit)
+.codex/config.toml
+.codex/config.toml.backup.*
+.mcp.json
+.mcp.json.backup.*
+
+# Local executable grants, process reports, installer locks and installable packages.
+extensions.json
+extensions.status.json
+extensions-private.d/
+.pcs-plugin.lock
+*.pcsp

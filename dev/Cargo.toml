@@ -1,0 +1,47 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/pcs-core",
+    "crates/pcs-infra",
+    "crates/pcs-modules",
+    "crates/pcs-adapters",
+    "crates/pcs-app",
+    "plugin-kit/crates/pcs-plugin-protocol",
+    "plugin-kit/crates/pcs-plugin-ipc",
+    "plugin-kit/crates/pcs-plugin-sdk",
+]
+
+[workspace.package]
+license = "Apache-2.0"
+version = "0.1.1-alpha.3"
+edition = "2021"
+rust-version = "1.80"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+await_holding_lock = "deny"
+
+[workspace.dependencies]
+base64 = "0.22.1"
+tokio = { version = "1.40", default-features = false, features = ["sync", "time"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+arc-swap = "1.7"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+schemars = "0.8"
+uuid = { version = "1.10", features = ["v4", "v7", "serde"] }
+thiserror = "2.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json"] }
+eventsource-stream = "0.2"
+futures-core = "0.3"
+toml = "0.8"
+notify = "6.1"
+nalgebra = "0.33"
+petgraph = "0.6"
+rusqlite = { version = "0.32", features = ["bundled"] }
+axum = "0.8" # 注意：锁定 0.8+ 以原生支持 /{task_id}/ 路径参数语法，严禁混用 0.7 的 :task_id！
+clap = { version = "4.5", features = ["derive"] }
+proptest = "1.5"
+tempfile = "3.12"

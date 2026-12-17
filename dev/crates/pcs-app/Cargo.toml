@@ -1,0 +1,33 @@
+[package]
+name = "pcs-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+pcs-plugin-ipc = { path = "../../plugin-kit/crates/pcs-plugin-ipc" }
+base64.workspace = true
+fs2 = "0.4.3"
+ring = "0.17.14"
+tempfile.workspace = true
+clap.workspace = true
+pcs-adapters = { path = "../pcs-adapters" }
+pcs-core = { path = "../pcs-core" }
+pcs-infra = { path = "../pcs-infra" }
+pcs-modules = { path = "../pcs-modules" }
+reqwest.workspace = true
+serde.workspace = true
+# Preserve binary64 values when plugin results cross JSON boundaries between steps.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+tokio = { workspace = true, features = ["fs", "process", "io-util", "macros", "net", "rt-multi-thread", "signal"] }
+tokio-util.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

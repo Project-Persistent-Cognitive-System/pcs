@@ -1,0 +1,3 @@
+# Local credentials and an optional private configuration/data root.
+control_token
+/.local/

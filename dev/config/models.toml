@@ -1,0 +1,145 @@
+# PCS 三层多协议模型路由配置：[[providers]] -> [[models]] -> [routes.<task>]
+# 说明：
+# 1. 每个 Provider 可通过 `preset` 继承后端内置供应商模板与默认方言（如 `openai`, `openai_responses`,
+#    `azure_openai`, `anthropic`, `gemini`, `deepseek`, `moonshot`, `zhipu`, `dashscope`, `volcengine`,
+#    `minimax`, `mistral`, `xai`, `openrouter`, `siliconflow`, `ollama`, `vllm`, `sglang`,
+#    `typesafe_jev`, `mock`），并允许局部字段或 `[providers.dialect]` 覆盖。
+# 2. 模型路由按 `[routes.<task>]` 中 `models = [...]` 顺序尝试；凭据缺失或瞬态错误时回退下一候选或离线回退。
+# 3. `memory_embedder` 的向量维度在进程启动时与 SQLite 锁绑定，不支持通过热重载切换维度。
+# 4. 每个模型用 `kind`（`chat` / `embedding` / `judge`）声明类别；路由角色只接受兼容的类别。
+#    `request_dimension = true` 表示嵌入请求携带 `dimensions` 参数（仅对支持该参数的模型开启）。
+
+[[providers]]
+id = "openai_main"
+preset = "openai"
+api_key_env = "PCS_LLM_API_KEY"
+
+[[providers]]
+id = "deepseek_main"
+preset = "deepseek"
+api_key_env = "DEEPSEEK_API_KEY"
+
+[[providers]]
+id = "anthropic_main"
+preset = "anthropic"
+api_key_env = "ANTHROPIC_API_KEY"
+
+[[providers]]
+id = "gemini_main"
+preset = "gemini"
+api_key_env = "GEMINI_API_KEY"
+
+[[providers]]
+id = "local_ollama"
+preset = "ollama"
+# 如需覆盖本地端口可取消注释：
+# endpoint = "http://127.0.0.1:11434/v1"
+
+[[providers]]
+id = "jev_main"
+preset = "typesafe_jev"
+api_key_env = "TYPESAFE_API_KEY"
+
+[[models]]
+id = "gpt4o"
+provider = "openai_main"
+remote_name = "gpt-4o"
+kind = "chat"
+capabilities = ["text", "streaming", "structured_json"]
+
+[[models]]
+id = "gpt4o_mini"
+provider = "openai_main"
+remote_name = "gpt-4o-mini"
+kind = "chat"
+capabilities = ["text", "streaming", "structured_json", "system_one"]
+
+[[models]]
+id = "deepseek_chat"
+provider = "deepseek_main"
+remote_name = "deepseek-flash"
+kind = "chat"
+capabilities = ["text", "streaming", "structured_json"]
+
+[[models]]
+id = "claude_sonnet"
+provider = "anthropic_main"
+remote_name = "claude-3-7-sonnet-20250219"
+kind = "chat"
+capabilities = ["text", "streaming", "structured_json", "prompt_cache_breakpoint"]
+
+[[models]]
+id = "gemini_flash"
+provider = "gemini_main"
+remote_name = "gemini-2.5-flash"
+kind = "chat"
+capabilities = ["text", "streaming", "structured_json", "system_one"]
+
+[[models]]
+id = "qwen_local"
+provider = "local_ollama"
+remote_name = "qwen2.5:7b"
+kind = "chat"
+capabilities = ["text", "streaming", "structured_json"]
+
+[[models]]
+id = "jev_latest"
+provider = "jev_main"
+remote_name = "jev-latest"
+kind = "judge"
+capabilities = ["system_one", "image_input"]
+
+[[models]]
+id = "openai_embed_small"
+provider = "openai_main"
+remote_name = "text-embedding-3-small"
+kind = "embedding"
+capabilities = ["embedding"]
+dimension = 1536
+request_dimension = true
+
+# ---------------- 脑区 / 认知模块路由表 ----------------
+
+# 注意力与显著性快速裁决（优先 Jev，也可自动桥接结构化快速 LLM）
+[routes.attention_judge]
+models = ["jev_latest", "gpt4o_mini", "gemini_flash"]
+fallback_to_offline = true
+
+# 执行规划皮层（Gear 2/3 结构化策略输出）
+[routes.executive_planner]
+models = ["gpt4o", "claude_sonnet", "deepseek_chat"]
+fallback_to_offline = true
+temperature = 0.25
+
+# 语言表达皮层（实时流式对话）
+[routes.language_speaker]
+models = ["gpt4o", "claude_sonnet", "deepseek_chat", "qwen_local"]
+fallback_to_offline = true
+
+# 技能工具规划
+[routes.skill_planner]
+models = ["gpt4o_mini", "deepseek_chat", "qwen_local"]
+fallback_to_offline = true
+temperature = 0.1
+
+# 记忆保留价值快速评估（供长期记忆判别）
+[routes.memory_retention_judge]
+models = ["jev_latest", "gpt4o_mini"]
+fallback_to_offline = true
+
+# 记忆后台摘要与压缩（DMN / Compaction）
+[routes.memory_compactor]
+models = ["gpt4o_mini", "deepseek_chat", "qwen_local"]
+fallback_to_offline = true
+temperature = 0.2
+
+# 记忆向量嵌入（与 SQLite 维度锁绑定）
+[routes.memory_embedder]
+models = ["openai_embed_small"]
+fallback_to_offline = true
+
+# 自省与元认知复盘（Introspection）
+[routes.introspection_reviewer]
+models = ["claude_sonnet", "gpt4o"]
+fallback_to_offline = true
+temperature = 0.3

@@ -1,0 +1,27 @@
+[package]
+name = "pcs-adapters"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+pcs-core = { path = "../pcs-core" }
+axum.workspace = true
+data-encoding = "=2.9.0"
+fs2 = "0.4.3"
+qrcode = { version = "0.14.1", default-features = false }
+ring = "0.17.14"
+rusqlite.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+subtle = "2.6.1"
+tempfile.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt"] }
+tokio-util = { workspace = true, features = ["io"] }
+tracing.workspace = true
+uuid.workspace = true

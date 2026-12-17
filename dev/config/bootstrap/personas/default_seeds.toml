@@ -1,0 +1,11 @@
+seed_episodes = []
+
+[[seed_entities]]
+seed_id = "ent_principal"
+canonical_name = "委托人"
+aliases = []
+hard_anchors = { "cli" = "cli:principal", "control" = "control:principal" }
+trust = 0.90
+warmth = 0.80
+baseline_style = ""
+public_impression = "本实例的委托人。"

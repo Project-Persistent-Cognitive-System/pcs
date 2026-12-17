@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "epoch_unix_ms": 1800000000000,
+  "scenarios": [
+    {"id": "silence_6h", "duration_s": 21600, "inputs": []},
+    {"id": "multi_arena", "duration_s": 380, "inputs": [
+      {"at_s": 3, "type": "message", "arena": "public", "integrity": "UntrustedExternal", "text": "早上好"},
+      {"at_s": 8, "type": "usage", "trusted_tokens": 20000},
+      {"at_s": 10, "type": "message", "arena": "group", "integrity": "UntrustedExternal", "text": "有空吗"},
+      {"at_s": 13, "type": "message", "arena": "private", "integrity": "PrincipalVerified", "text": "帮我看一下？"},
+      {"at_s": 40, "type": "message", "arena": "public", "integrity": "UntrustedExternal", "text": "今天有什么消息？"},
+      {"at_s": 41, "type": "message", "arena": "public", "integrity": "UntrustedExternal", "text": "今天有什么消息？"},
+      {"at_s": 42, "type": "message", "arena": "public", "integrity": "UntrustedExternal", "text": "今天有什么消息？"},
+      {"at_s": 160, "type": "message", "arena": "group", "integrity": "TrustedPeer", "text": "小组活动照常"},
+      {"at_s": 310, "type": "message", "arena": "group", "integrity": "TrustedPeer", "text": "小组仍然活跃"}
+    ]},
+    {"id": "due_reminder", "duration_s": 45, "inputs": [
+      {"at_s": 1, "type": "note", "arena": "private", "integrity": "TrustedPeer", "title": "M0-private", "due_s": 14},
+      {"at_s": 1, "type": "note", "arena": "group", "integrity": "TrustedPeer", "title": "M0-group", "due_s": 24},
+      {"at_s": 1, "type": "note", "arena": "private", "integrity": "TrustedPeer", "title": "M0-future", "due_s": 90}
+    ]}
+  ]
+}

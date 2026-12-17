@@ -1,0 +1,194 @@
+name: PCS integration
+on:
+  push:
+    branches: [main, 'release/**']
+    tags: ['v*']
+  pull_request:
+    branches: [main, 'release/**']
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: pcs-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+env:
+  RUSTUP_TOOLCHAIN: 1.96.0
+  PYTHONUTF8: '1'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+
+jobs:
+  verify:
+    name: PCS / integration (${{ matrix.os }})
+    if: github.event.deleted != true
+    strategy:
+      fail-fast: false
+      matrix:
+        # Keep native ARM64 coverage on the macOS 15 image while macOS 26 queues are constrained.
+        os: [ubuntu-latest, windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check PR title
+        if: github.event_name == 'pull_request'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          pattern='^[a-z]+(\([a-zA-Z0-9._/-]+\))?!?: .+'
+          [[ "$TITLE" =~ $pattern ]] || { echo "::error::Use a Conventional Commit title"; exit 1; }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Read only the gitlinks in this commit
+        id: pin
+        run: |
+          set -euo pipefail
+          pin() {
+            local sha
+            sha=$(git ls-tree HEAD -- "$2" | awk '$1=="160000" && $2=="commit" {print $3}')
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+            echo "$1=$sha" >> "$GITHUB_OUTPUT"
+          }
+          pin kit dev/plugin-kit
+          pin web webui
+          pin voice plugins/live-voice
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: Project-Persistent-Cognitive-System/pcs-sdk
+          ref: ${{ steps.pin.outputs.kit }}
+          path: dev/plugin-kit
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: Project-Persistent-Cognitive-System/pcs-webui
+          ref: ${{ steps.pin.outputs.web }}
+          path: webui
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: Project-Persistent-Cognitive-System/pcs-plugin-live-voice
+          ref: ${{ steps.pin.outputs.voice }}
+          path: plugins/live-voice
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: Project-Persistent-Cognitive-System/pcs-sdk
+          ref: ${{ steps.pin.outputs.kit }}
+          path: plugins/live-voice/sdk
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - name: Check source identities, versions, contracts and branch
+        run: |
+          python -B dev/release/contract.py --github --out "$RUNNER_TEMP/sources.json"
+          python -B dev/release/test_contract.py
+          python -B dev/experiments/m0/test_metrics.py
+          python -B dev/experiments/alpha/test_audit.py
+      - name: Prepare locked dependencies
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then echo "TMPDIR=/private/tmp" >> "$GITHUB_ENV"; fi
+          rustup toolchain install 1.96.0 --profile minimal --component rustfmt,clippy
+          rustc -V
+          for manifest in dev dev/plugin-kit plugins/live-voice; do
+            cargo fetch --locked --manifest-path "$manifest/Cargo.toml"
+          done
+          python -B dev/experiments/plugin-v2/topology.py --pins
+      - name: Format, strict Clippy and offline workspace tests
+        working-directory: dev
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets --locked --offline -- -D warnings -D dead_code -D unused_imports
+          cargo test --workspace --all-targets --locked --offline
+          cargo test --workspace --doc --locked --offline
+      - name: Build the host and live voice
+        run: |
+          cargo build --manifest-path dev/Cargo.toml --release --locked --offline -p pcs-app
+          cargo build --manifest-path plugins/live-voice/Cargo.toml --release --locked --offline
+      - name: Exercise the actual host, pinned components and offline replay
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $suffix = if ($IsWindows) { '.exe' } else { '' }
+          $app = (Resolve-Path "dev/target/release/pcs-app$suffix").Path
+          $payload = Join-Path $env:RUNNER_TEMP "voice$suffix"
+          Copy-Item -LiteralPath "plugins/live-voice/target/release/live-voice$suffix" -Destination $payload
+          $env:PCS_VOICE_PACKAGE = Join-Path $env:RUNNER_TEMP 'voice.pcsp'
+          $env:PCS_M0_TRACE = Join-Path $env:RUNNER_TEMP 'offline-replay.json'
+          python -B dev/plugin-kit/pcs_plugin.py pack plugins/live-voice/manifest.json $payload $env:PCS_VOICE_PACKAGE
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --manifest-path dev/Cargo.toml --locked --offline -p pcs-app -- --ignored --test-threads=1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B test_config/control-auth-offline.py --binary $app
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B dev/experiments/control_history.py $app
+      - name: Browser integration with the actual local host
+        if: runner.os == 'Windows'
+        working-directory: webui
+        shell: pwsh
+        run: |
+          $env:PCS_APP_BIN = (Resolve-Path '../dev/target/release/pcs-app.exe').Path
+          npm ci --registry=https://registry.npmjs.org --replace-registry-host=always --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npx playwright install chromium --only-shell
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run test:browser:live
+      - name: Assemble and smoke-test the Windows distribution
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP 'distribution'
+          python -B dev/release/package.py --binary dev/target/release/pcs-app.exe --out $output
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $zip = (Get-Item "$output/*.zip").FullName
+          python -B dev/release/smoke.py --archive $zip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B dev/experiments/alpha/distribution.py $zip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'sources.json') -Destination $output
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: runner.os == 'Windows'
+        with:
+          name: pcs-windows-x64
+          path: ${{ runner.temp }}/distribution/
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    name: Draft PCS distribution
+    needs: verify
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created && github.repository == 'Project-Persistent-Cognitive-System/pcs'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: pcs-windows-x64
+          path: package
+      - name: Create a draft for the existing tag once
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd package
+          sha256sum --check *.sha256
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$(jq -r .components.pcs.commit sources.json)"
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes "${flags[@]}" *.zip *.sha256 sources.json

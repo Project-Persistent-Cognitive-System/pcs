@@ -1,0 +1,9 @@
+[submodule "pcs-webui"]
+	path = webui
+	url = ../pcs-webui.git
+[submodule "pcs-sdk"]
+	path = dev/plugin-kit
+	url = ../pcs-sdk.git
+[submodule "pcs-live-voice"]
+	path = plugins/live-voice
+	url = ../pcs-plugin-live-voice.git

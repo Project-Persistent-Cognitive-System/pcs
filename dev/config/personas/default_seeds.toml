@@ -1,0 +1,16 @@
+[[seed_entities]]
+seed_id = "ent_owner_default"
+canonical_name = "本地委托人"
+aliases = ["管理员"]
+hard_anchors = { "cli" = "cli:principal", "control" = "control:principal" }
+trust = 0.90
+warmth = 0.85
+baseline_style = "按当前对话确认安排和偏好。"
+public_impression = "负责本地实例配置与使用的委托人。"
+
+[[seed_episodes]]
+seed_id = "mem_backstory_01"
+content = "首次启用时，实例载入了默认配置和本地委托人的身份记录。"
+linked_seed_entities = []
+confidentiality = "Public"
+salience = 0.75

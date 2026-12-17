@@ -1,0 +1,22 @@
+schema_version = "0.4"
+active_persona = "personas/default.toml"
+seed_lore_file = "personas/default_seeds.toml"
+sqlite_path = "./data/pcs_memory.sqlite3"
+config_debounce_ms = 100
+models_file = "models.toml"
+
+[control_plane]
+enabled = true
+bind_addr = "127.0.0.1:8787"
+auth_token_env = "PCS_CONTROL_TOKEN"
+allow_unauthenticated_local_control = false
+
+[qos]
+max_concurrent_requests = 4
+realtime_reserved_slots = 2
+preempt_wait_ms = 80
+
+[system_one]
+# 门控与自信度区间（对应 [routes.attention_judge] 与 [routes.memory_retention_judge]）
+confidence_low = 0.35
+confidence_high = 0.80
