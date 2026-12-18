@@ -94,6 +94,7 @@ jobs:
         run: |
           python -B dev/release/contract.py --github --out "$RUNNER_TEMP/sources.json"
           python -B dev/release/test_contract.py
+          python -B -m unittest discover -s dev/experiments/plugin-v2 -p test_interaction_cli.py
           python -B dev/experiments/m0/test_metrics.py
           python -B dev/experiments/alpha/test_audit.py
       - name: Prepare locked dependencies

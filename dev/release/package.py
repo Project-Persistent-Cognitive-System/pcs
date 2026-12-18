@@ -22,7 +22,7 @@ DEV = HERE.parent
 VERSION = product_version()
 NAME = f"PCS-{VERSION}-windows-x64"
 KIT = ("LICENSE", "THIRD_PARTY_NOTICES.md", "README.md", "PLUGIN_API.md", "examples/meter.json", "examples/meter.py", "pcs_plugin.py", "pcs_sdk.py", "examples/counter.py", "examples/counter.json",
-       "examples/pulse.mjs", "examples/pulse.json", "pcs_wire.py", "examples/sensor.py", "examples/sensor.json")
+       "package.json", "node/index.mjs", "node/index.d.mts", "examples/pulse.mjs", "examples/pulse.json", "pcs_wire.py", "examples/sensor.py", "examples/sensor.json")
 VOICE = DEV.parent / "plugins/live-voice"
 RUST = {
     "pcs-plugin-protocol": ("Cargo.toml", "pcs.proto", "src/lib.rs", "src/pcs.plugin.v2.rs"),
@@ -31,7 +31,7 @@ RUST = {
                        "src/session.rs", "src/tests.rs", "examples/roundtrip.rs"),
 }
 GUIDES = ("PLUGIN_API.md", "CONTROL_API.md", "BILLING.md", "MEMORY_CONTINUITY_SPEC.md")
-FILES = set(GUIDES) | {"plugin-kit/" + file for file in KIT} | {"pcs-app.exe", "launch.mjs", "Start.cmd", "README.md", "THIRD-PARTY.txt", "dist/index.html"}
+FILES = set(GUIDES) | {"interaction_cli.py"} | {"plugin-kit/" + file for file in KIT} | {"pcs-app.exe", "launch.mjs", "Start.cmd", "README.md", "THIRD-PARTY.txt", "dist/index.html"}
 FILES.update(f"plugin-kit/rust/{crate}/{file}" for crate, files in RUST.items() for file in files)
 FILES.update({"LICENSE", "COPYRIGHT-library.html", "plugin-kit/live-voice.pcsp", "plugin-kit/live-voice.md",
               "plugin-kit/live-voice.LICENSE.txt", "plugin-kit/live-voice.THIRD-PARTY.txt"})
@@ -153,7 +153,9 @@ def pack(binary, out, voice_binary):
         (stage / "README.md").write_text(guide.replace("](../", "]("), encoding="utf-8", newline="\n")
         for guide in GUIDES:
             shutil.copyfile(DEV / guide, stage / guide)
+        shutil.copyfile(DEV / "experiments/plugin-v2/interaction_cli.py", stage / "interaction_cli.py")
         (stage / "plugin-kit/examples").mkdir(parents=True)
+        (stage / "plugin-kit/node").mkdir()
         for file in KIT:
             shutil.copyfile(DEV / "plugin-kit" / file, stage / "plugin-kit" / file)
         for crate, files in RUST.items():

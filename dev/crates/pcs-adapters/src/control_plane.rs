@@ -51,6 +51,12 @@ pub struct ConfigInput {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Operation {
     Instances,
+    PortStatus,
+    PortLogin,
+    PortPoll,
+    PortRespond,
+    PortEnd,
+    PortAccess,
     Settings,
     Validate,
     Save,
@@ -318,6 +324,26 @@ fn control_router(server: &ControlPlaneServer, debug: bool) -> Router {
         .route("/api/v1/health", get(health))
         .route("/api/v1/plugins/instances", read(Instances))
         .route(
+            "/api/v1/plugins/instances/{instance}/status",
+            read(PortStatus),
+        )
+        .route(
+            "/api/v1/plugins/instances/{instance}/access",
+            update(PortAccess),
+        )
+        .route(
+            "/api/v1/plugins/instances/{instance}/interactions",
+            write(PortLogin),
+        )
+        .route(
+            "/api/v1/plugins/instances/{instance}/interactions/{session}",
+            read(PortPoll).merge(axum::routing::delete(extended).layer(Extension(PortEnd))),
+        )
+        .route(
+            "/api/v1/plugins/instances/{instance}/interactions/{session}/respond",
+            write(PortRespond),
+        )
+        .route(
             "/api/v1/plugins/instances/{instance}/settings",
             read(Settings).merge(update(Save)),
         )
@@ -546,7 +572,10 @@ fn authorize_request(
     {
         return Err(StatusCode::UNAUTHORIZED);
     }
-    let is_write = matches!(*request.method(), Method::POST | Method::PUT);
+    let is_write = matches!(
+        *request.method(),
+        Method::POST | Method::PUT | Method::DELETE
+    );
     if is_write {
         if !single_header(headers, header::CONTENT_TYPE)
             .and_then(|value| value.split(';').next())
@@ -736,7 +765,11 @@ async fn extended(
     if query.is_some() {
         return memory_error(StatusCode::BAD_REQUEST, "unexpected query");
     }
-    let id = params.into_values().next().unwrap_or_default();
+    let id = params
+        .get("instance")
+        .or(params.get("episode_id"))
+        .cloned()
+        .unwrap_or_default();
     if !id.is_empty()
         && (id.len() > 128
             || !id
@@ -751,14 +784,21 @@ async fn extended(
     {
         return memory_error(StatusCode::BAD_REQUEST, "invalid episode id");
     }
-    let body = if matches!(method, Method::GET | Method::HEAD) && bytes.is_empty() {
-        json!({})
-    } else {
-        match serde_json::from_slice::<Value>(&bytes) {
-            Ok(value) if value.is_object() => value,
-            _ => return memory_error(StatusCode::UNPROCESSABLE_ENTITY, "expected JSON object"),
+    let mut body =
+        if matches!(method, Method::GET | Method::HEAD | Method::DELETE) && bytes.is_empty() {
+            json!({})
+        } else {
+            match serde_json::from_slice::<Value>(&bytes) {
+                Ok(value) if value.is_object() => value,
+                _ => return memory_error(StatusCode::UNPROCESSABLE_ENTITY, "expected JSON object"),
+            }
+        };
+    if let Some(session) = params.get("session") {
+        if Uuid::parse_str(session).map_or(true, |u| &u.to_string() != session) {
+            return memory_error(StatusCode::BAD_REQUEST, "invalid interaction");
         }
-    };
+        body["session"] = json!(session);
+    }
     control_query(
         &state,
         ControlRequest::Extended {
@@ -1830,15 +1870,38 @@ mod tests {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let (address, _, _stop) = wave2_server(Arc::new(|q| {
             Box::pin(async move {
-                let ControlRequest::Extended { operation, id, .. } = q else {
+                let ControlRequest::Extended {
+                    operation,
+                    id,
+                    body,
+                } = q
+                else {
                     return Err(ControlFailure::Conflict);
                 };
-                Ok(json!({"method":format!("{operation:?}"),"id":id}))
+                Ok(json!({"method":format!("{operation:?}"),"id":id,"session":body.get("session")}))
             })
         }))
         .await?;
         for (method, path, operation) in [
             ("GET", "plugins/instances", "Instances"),
+            ("GET", "plugins/instances/scope/status", "PortStatus"),
+            ("PUT", "plugins/instances/scope/access", "PortAccess"),
+            ("POST", "plugins/instances/scope/interactions", "PortLogin"),
+            (
+                "GET",
+                "plugins/instances/scope/interactions/00000000-0000-4000-8000-000000000abc",
+                "PortPoll",
+            ),
+            (
+                "POST",
+                "plugins/instances/scope/interactions/00000000-0000-4000-8000-000000000abc/respond",
+                "PortRespond",
+            ),
+            (
+                "DELETE",
+                "plugins/instances/scope/interactions/00000000-0000-4000-8000-000000000abc",
+                "PortEnd",
+            ),
             ("GET", "plugins/instances/scope/settings", "Settings"),
             ("PUT", "plugins/instances/scope/settings", "Save"),
             (
@@ -1863,7 +1926,13 @@ mod tests {
             ),
         ] {
             let url = format!("/api/v1/{path}");
-            let body = if method == "GET" { "" } else { "{}" };
+            let body = match (method, operation) {
+                ("GET", _) => "",
+                (_, "PortRespond" | "PortEnd") => {
+                    r#"{"session":"00000000-0000-4000-8000-000000000def"}"#
+                }
+                _ => "{}",
+            };
             let denied = request(address, method, &url, ANON_JSON, body).await?;
             assert!(denied.starts_with("HTTP/1.1 401"), "{path} {denied}");
             let ok = request(address, method, &url, AUTH_JSON, body).await?;
@@ -1871,7 +1940,31 @@ mod tests {
                 ok.starts_with("HTTP/1.1 200") && ok.contains(operation) && ok.contains("no-store"),
                 "{path} {ok}"
             );
+            if matches!(operation, "PortPoll" | "PortRespond" | "PortEnd") {
+                let (_, payload) = ok.split_once("\r\n\r\n").ok_or("missing body")?;
+                let dispatch: Value = serde_json::from_str(payload)?;
+                assert_eq!(dispatch["id"], "scope");
+                assert_eq!(dispatch["session"], "00000000-0000-4000-8000-000000000abc");
+            }
         }
+        let interaction = "/api/v1/plugins/instances/scope/interactions";
+        for id in ["invalid", "00000000-0000-4000-8000-000000000ABC"] {
+            let path = format!("{interaction}/{id}");
+            let response = request(address, "DELETE", &path, AUTH_JSON, "{}").await?;
+            assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+        }
+        let path = format!("{interaction}/00000000-0000-4000-8000-000000000abc");
+        let missing_json = request(
+            address,
+            "DELETE",
+            &path,
+            "Host: localhost\r\nAuthorization: Bearer local-test-key\r\n",
+            "",
+        )
+        .await?;
+        assert!(missing_json.starts_with("HTTP/1.1 415"), "{missing_json}");
+        let empty = request(address, "DELETE", &path, AUTH_JSON, "").await?;
+        assert!(empty.starts_with("HTTP/1.1 200") && empty.contains("PortEnd"));
         let malformed = request(
             address,
             "POST",

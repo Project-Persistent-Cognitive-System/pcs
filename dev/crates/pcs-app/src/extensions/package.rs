@@ -40,6 +40,10 @@ pub(super) struct Binding {
     pub effects: BTreeMap<String, String>,
     #[serde(default)]
     pub projections: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_root: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
     pub revision: u64,
 }
 
@@ -57,6 +61,8 @@ pub(super) struct Manifest {
     id: String,
     pub version: String,
     pub runtime: Runtime,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
     observe: bool,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub state_schema: Option<u32>,
@@ -350,6 +356,26 @@ impl Binding {
             "manifest",
         )?;
         super::settings::validate_manifest(&m)?;
+        check(
+            m.features.iter().all(|f| match f.as_str() {
+                "interaction.v1" | "endpoint.v1" | "media.v1" => true,
+                "native.v1" => matches!(m.runtime, Runtime::Node),
+                _ => false,
+            }) && m.features.iter().collect::<BTreeSet<_>>().len() == m.features.len()
+                && self.features.iter().collect::<BTreeSet<_>>().len() == self.features.len()
+                && self.features.iter().all(|f| m.features.contains(f))
+                && self.features.iter().any(|f| f == "native.v1") == self.native_root.is_some(),
+            "features",
+        )?;
+        if let Some(root) = &self.native_root {
+            check(
+                root.is_absolute()
+                    && root
+                        .ancestors()
+                        .all(|p| p.symlink_metadata().is_ok_and(|m| m.is_dir() && plain(&m))),
+                "native_root",
+            )?;
+        }
         let mut names = BTreeSet::new();
         for a in &m.actions {
             check(

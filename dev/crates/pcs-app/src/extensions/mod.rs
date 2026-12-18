@@ -1,6 +1,7 @@
 //! A local desired-state controller. The only executable authority is the operator's
 //! hash-pinned config. No listener, model call or global bus subscription is created.
 mod bridge;
+pub(crate) mod communication;
 mod package;
 mod policy;
 mod process;
@@ -53,6 +54,7 @@ struct Environment {
     world: WorldState,
     views: ActivityViews,
     telemetry: pcs_core::bus::TelemetryBroadcast,
+    comms: communication::Comms,
     budget: policy::Budget,
 }
 
@@ -135,7 +137,12 @@ impl Supervisor {
         offline: bool,
         inputs: InputFactory,
         catalog: DynamicCatalogHandle,
-        projection: (WorldState, ActivityViews, pcs_core::bus::TelemetryBroadcast),
+        projection: (
+            WorldState,
+            ActivityViews,
+            pcs_core::bus::TelemetryBroadcast,
+            communication::Comms,
+        ),
         shutdown: CancellationToken,
     ) -> Self {
         Self {
@@ -147,6 +154,7 @@ impl Supervisor {
                 world: projection.0,
                 views: projection.1,
                 telemetry: projection.2,
+                comms: projection.3,
                 budget: Default::default(),
             },
             catalog,
