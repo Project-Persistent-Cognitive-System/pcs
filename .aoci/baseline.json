@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-12-01T12:37:56Z",
-  "updated_at": "2026-12-19T17:00:14Z",
+  "updated_at": "2026-12-19T22:19:35Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -58,9 +58,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "a96fa679e5da94b2e7c7cc71ac44765d126e8237e92d9693141a78007b7f956b",
-      "size": 102922,
-      "normalized_sha256": "a96fa679e5da94b2e7c7cc71ac44765d126e8237e92d9693141a78007b7f956b"
+      "sha256": "617f3b572c79821b859faf5869ecb7dff540586bb4310329be4f2f9bcbd399c7",
+      "size": 104262,
+      "normalized_sha256": "617f3b572c79821b859faf5869ecb7dff540586bb4310329be4f2f9bcbd399c7"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -1366,9 +1366,21 @@
     },
     "dev/experiments/plugin-v2/README.md": {
       "role": "index",
-      "sha256": "9de90092af553ef1729dd63cef67917ad1ad2ea57b215ab82b7a344a15e32c63",
-      "size": 850,
-      "normalized_sha256": "9de90092af553ef1729dd63cef67917ad1ad2ea57b215ab82b7a344a15e32c63"
+      "sha256": "056235fe5b4064ee8f333c0f02a8110c4ae8c025a866504cdb83292bd4fc4b42",
+      "size": 5148,
+      "normalized_sha256": "056235fe5b4064ee8f333c0f02a8110c4ae8c025a866504cdb83292bd4fc4b42"
+    },
+    "dev/experiments/plugin-v2/identity_contract.py": {
+      "role": "index",
+      "sha256": "2fd50d1641e3d1ce5ac26ee6f6d10d3fbf14cd60de2ab858795e44eea55c59df",
+      "size": 10985,
+      "normalized_sha256": "2fd50d1641e3d1ce5ac26ee6f6d10d3fbf14cd60de2ab858795e44eea55c59df"
+    },
+    "dev/experiments/plugin-v2/identity_host.py": {
+      "role": "index",
+      "sha256": "2dea44272e371dff2da418b5f267a5e5a9f8fb7f5caa0a2c03e097d3a53288d0",
+      "size": 18250,
+      "normalized_sha256": "2dea44272e371dff2da418b5f267a5e5a9f8fb7f5caa0a2c03e097d3a53288d0"
     },
     "dev/experiments/plugin-v2/interaction_cli.py": {
       "role": "index",
@@ -1381,6 +1393,12 @@
       "sha256": "0637b87e36a15e8152b94836ad9fdc91ae67db44d6cd3e4f5f90991b1d956533",
       "size": 1916,
       "normalized_sha256": "0637b87e36a15e8152b94836ad9fdc91ae67db44d6cd3e4f5f90991b1d956533"
+    },
+    "dev/experiments/plugin-v2/test_identity_contract.py": {
+      "role": "observe",
+      "sha256": "b9dce369cd892a3bc1f3ec545f71e779b3b2506f416d110e240f6a63d97285de",
+      "size": 11873,
+      "normalized_sha256": "b9dce369cd892a3bc1f3ec545f71e779b3b2506f416d110e240f6a63d97285de"
     },
     "dev/experiments/plugin-v2/test_interaction_cli.py": {
       "role": "observe",
