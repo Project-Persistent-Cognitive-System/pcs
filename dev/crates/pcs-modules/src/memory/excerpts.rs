@@ -77,6 +77,9 @@ impl<'a> Transcript<'a> {
                 TurnRole::Tool => "工具".into(),
                 TurnRole::Summary => continue,
             };
+            if let Some(via) = turn.observation_kind.provenance() {
+                role.push_str(&format!("（{via}）"));
+            }
             if turn.interrupted {
                 role.push_str("（中断）");
             }
@@ -333,6 +336,8 @@ mod tests {
 
     fn turn(at: i64, role: TurnRole, speaker: Option<&str>, content: &str) -> TurnEntry {
         TurnEntry {
+            observation_kind: Default::default(),
+            observation: None,
             attachments: vec![],
             arena_seq: 1,
             role,

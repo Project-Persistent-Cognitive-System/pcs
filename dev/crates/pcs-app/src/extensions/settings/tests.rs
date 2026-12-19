@@ -153,6 +153,10 @@ fn secret_and_pcm_staged_for_one_field_and_instance_only(
 ) -> std::result::Result<(), Box<dyn std::error::Error>> {
     let app = Demo::setup()?;
     let root = app.0.path();
+    // A different instance owns a live native session in the same private root.
+    let bindings = package::read(root)?.ok_or("missing")?;
+    let native = super::super::communication::private_directory(root, &bindings["two"])?;
+    fs::write(native.join("session"), b"untouched")?;
     let get = app.call("get", "one", Value::Null).expect("read");
     let revision = &get["revision"];
     let secret = json!({"revision":revision,"field":"key","value":"dummy-test-credential"});
@@ -198,5 +202,56 @@ fn secret_and_pcm_staged_for_one_field_and_instance_only(
     let cleared = app.call("save", "one", cmd).expect("hide credentials");
     assert!(cleared["settings"].get("key").is_none());
     assert!(cleared["settings"].get("audio").is_none());
+    assert_eq!(fs::read(native.join("session"))?, b"untouched");
+    Ok(())
+}
+
+#[test]
+fn only_managed_uploads_expire_or_consume_quota(
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    use std::time::{Duration, SystemTime};
+
+    let app = Demo::setup()?;
+    let revision = app.call("get", "one", Value::Null).expect("read")["revision"].clone();
+    let upload = || {
+        app.call(
+            "credentials",
+            "one",
+            json!({"revision":revision,"field":"key","value":"fixture"}),
+        )
+    };
+    let staged = upload().expect("first upload");
+    let private = app.0.path().join("extensions-private.d");
+    let id = staged["reference"]
+        .as_str()
+        .ok_or("reference")?
+        .strip_prefix("pcs-ref:")
+        .ok_or("prefix")?;
+    let sha = &package::read(app.0.path())?.ok_or("bindings")?["one"].sha256;
+    let old = private.join(format!("{sha}.one.group.key.credential.{id}"));
+    let unrelated = private.join(format!("other.credential.{id}"));
+    let policy = private.join(format!("{sha}.access"));
+    let expired = SystemTime::now() - Duration::from_secs(90_000);
+    fs::File::options()
+        .write(true)
+        .open(&old)?
+        .set_modified(expired)?;
+    fs::File::create(&unrelated)?.set_modified(expired)?;
+    fs::File::create(&policy)?.set_len(256 * 1024 * 1024)?;
+    upload().expect("only managed assets count");
+    assert!(!old.exists());
+    assert!(unrelated.is_file() && policy.is_file());
+
+    fs::File::create(&old)?.set_len(256 * 1024 * 1024)?;
+    assert_eq!(upload(), Err(413));
+    fs::remove_file(&old)?;
+    fs::create_dir(private.join("unexpected"))?;
+    assert_eq!(upload(), Err(500));
+    #[cfg(unix)]
+    {
+        fs::remove_dir(private.join("unexpected"))?;
+        std::os::unix::fs::symlink(app.0.path(), private.join(sha))?;
+        assert_eq!(upload(), Err(500));
+    }
     Ok(())
 }

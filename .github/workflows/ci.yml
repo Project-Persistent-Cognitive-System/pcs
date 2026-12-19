@@ -94,6 +94,7 @@ jobs:
         run: |
           python -B dev/release/contract.py --github --out "$RUNNER_TEMP/sources.json"
           python -B dev/release/test_contract.py
+          python -B -m unittest discover -s dev/experiments/plugin-v2 -p 'test_*.py'
           python -B dev/experiments/m0/test_metrics.py
           python -B dev/experiments/alpha/test_audit.py
       - name: Prepare locked dependencies
@@ -131,6 +132,8 @@ jobs:
           cargo test --manifest-path dev/Cargo.toml --locked --offline -p pcs-app -- --ignored --test-threads=1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B test_config/control-auth-offline.py --binary $app
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B dev/experiments/plugin-v2/identity_host.py --binary $app
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B dev/experiments/control_history.py $app
       - name: Browser integration with the actual local host

@@ -104,7 +104,7 @@ Under `runtime.dynamics_prior.motivation`, `assess_reception` enables one option
   - The server keeps the latest 10,000 records.
   - Principal only.
 - `POST /api/v1/memory/episodes/{episode_id}/invalidate` takes a UUID path parameter and an optional JSON body with `reason` (a string). Both an empty body and `{}` are accepted with the required JSON content type. A missing episode returns 404. Success or a repeated invalidation returns 200 with `{"episode_id":"…","invalidated":true,"valid_until_unix_ms":1730000000000}`. Invalidation preserves the episode's confidentiality and removes it from live recall without deleting its historical record.
-- `PUT /api/v1/memory/entities/{entity_id}` takes a nonempty entity ID without whitespace or control characters. The body requires a nonblank `canonical_name` string, `aliases` array of strings, `hard_anchors` object mapping platforms to anchor strings, `baseline_style` and `public_profile` strings, and a `scoped_facets` array. Each facet takes `confidentiality` (the PCS scope, such as `"Public"` or `{"ArenaScoped":"group"}`), `trust` and `warmth` (finite numbers in the inclusive range `[-1, 1]`), and `facet_summary` (a string). The server sets `updated_unix_ms` on new or modified facets, preserves `updated_unix_ms` on unchanged facets, and removes facets omitted from `scoped_facets`. Invalid values or unknown fields return 422. An anchor owned by a different entity returns 409. A successful upsert returns the updated entity JSON with 200. Missing memory records (404), anchor conflicts (409), and invalid entity edits (422) return a JSON body of the form `{"errors":["reason"]}`.
+- `PUT /api/v1/memory/entities/{entity_id}` takes a nonempty entity ID without whitespace or control characters. The body requires a nonblank `canonical_name` string, `aliases` array of strings, `hard_anchors` object mapping platforms to anchor strings, `baseline_style` and `public_profile` strings, and a `scoped_facets` array. Each facet takes `confidentiality` (the PCS scope, such as `"Public"` or `{"ArenaScoped":"group"}`), `trust` and `warmth` (finite numbers in the inclusive range `[-1, 1]`), and `facet_summary` (a string). The server sets `updated_unix_ms` on new or modified facets, preserves `updated_unix_ms` on unchanged facets, and removes facets omitted from `scoped_facets`. Invalid values or unknown fields return 422. Both the raw anchor and its `medium:value` spelling must be unique across registered entities (409 on conflict). The `obs:` namespace is host-managed. An existing observation profile can be edited only with its original anchors. Creating or rebinding one returns 422. Bind separate accounts by editing a registered entity instead. Updates replace the anchor map and refresh the live windows, preserving the speakers of previously committed episodes. A successful upsert returns the updated entity JSON with 200. Missing memory records (404), anchor conflicts (409), and invalid entity edits (422) return a JSON body of the form `{"errors":["reason"]}`.
 
 ## Percept injection
 
@@ -189,3 +189,22 @@ The summary also reports `offline` and separate currency maps `provider_totals`,
 `POST /billing/query` 的 `summary.cache.llm` 和 `summary.cache.jev` 均有 `attempts,reported,input,cached_input,hit_ratio`。分母范围为整个筛选结果。前两项分别为已发送的该类物理尝试数、具有可信完整缓存分项的尝试数。后两项用量只加总可核对的子集，超出整数范围时为 null。占比为该子集的命中输入合计除以输入合计，无样本为 null。显式零命中有效，缺项不算零。通过生成模型做判别仍计入 LLM，离线模拟、嵌入与插件自报单列。
 
 `mind.agency.practice` 返回当前保留的记录数 `retained` 和最新十六条 `recent`。每条只含 `task_id, arena, label, at, prior, returned`。按任务标识核对行动来源，`prior` 是签发前的估计，`returned` 只说明调用是否产生合规返回。中间值、稳定方法指纹、去重环、联系人键和调用参数不随此视图返回。匿名观察无权读取。旧宿主无该字段时界面应显示缺测。动作原始目录保留同用途备选，组合是一个以 `ext.route.data.` 开头的动作，不能按单个实例解析。
+
+## 实例通信控制
+
+路径前缀为 /api/v1/plugins/instances/{instance}。全部限委托人、禁止缓存，写请求含 DELETE 均须 application/json。二维码仅限登录响应，禁止持久化、复制到日志、插件设置、用户输入或模型上下文。服务端只回传白名单字段与固定诊断码。
+
+| 请求 | 输入 | 响应与约束 |
+|---|---|---|
+| GET /status | 无 | generation、revision、state、可空 account/reason、features、peers、voices 与可空 voice。call 仅含 phase 与 acknowledged_frames，结束后为 null。features 取 login、access、voice 的子集。无运行实例返回 404 |
+| POST /interactions | generation、kind 取 login 或 logout | 会话 UUID、generation、state、可选 qr_png、expires_ms、expires_in_ms、reason。等待、已扫码、在线、离线、过期、错误、撤销分别用 waiting、scanned、online、offline、expired、error、cancelled |
+| GET /interactions/{session} | 无 | 查询本实例本代的当前登录会话。超时不重放登录动作 |
+| POST /interactions/{session}/respond | generation、action 取 refresh 或 cancel | 仅可操作匹配会话 |
+| DELETE /interactions/{session} | 空对象 | 清退。最近一次取消后可幂等清退，旧会话不得影响新登录 |
+| PUT /access | generation、revision、voice、peers 全量列表 | 每项含 id 及四个独立布尔值 receive、reply、answer、dial。仅 direct 可接听或拨出，group 不接受这两项。voice 为已授权实时实例名或 null。成功返回新状态，409 需重读，422 表示参数无效 |
+
+只有 waiting 且有有效期限时可返回 qr_png（标准 base64，解码后最多 45000 字节 PNG）。准备期间和后续轮询可以无图。expires_ms 是绝对 Unix 毫秒，expires_in_ms 由宿主按当前时钟重算，最长 900000 毫秒。远端界面以请求开始时的单调时钟加剩余期为期限，旧宿主才回退到绝对时间。同一轮只缩短期限。刷新立即撤图并开始新一轮，已扫、过期、取消、切换实例或换代时清图。并发轮询以及被新请求取代的回复可返回 409，禁止据此重放登录。
+
+授权表按插件、实例、包摘要及账号隔离，语音绑定同时校验目标包摘要。账号、目录、授权变更时重新核对端点，权限变化吊销原场域票据。用户可在 CLI 和 WebUI 使用同一套操作。登录恢复依赖插件自行验证私有会话，授权表本身无法登录。
+
+本机终端客户端为 dev/experiments/plugin-v2/interaction_cli.py，发行包入口为根目录 interaction_cli.py。Python 3.11+，默认 127.0.0.1:8787，可用 --totp 配对后登录或在终端隐藏输入控制令牌。支持 INSTANCE status、login、refresh、logout 和 access --peer ID --receive on --reply on --answer off --dial off --voice NAME。只在交互终端临时显示二维码，不写图片文件。禁止把令牌放进命令行。

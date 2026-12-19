@@ -47,6 +47,8 @@ pub struct PromptContext<'a> {
 /// One recent dialogue turn from another arena (MC-1 §6.3).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ElsewhereTurn {
+    pub witness: Option<pcs_core::agency::Witness>,
+    pub kind: pcs_core::schema::ObservationKind,
     /// Confidentiality of the turn; it names the place.
     pub scope: ConfidentialityScope,
     pub role: TurnRole,
@@ -65,22 +67,14 @@ pub fn speaker_name<'a>(
     anchor: &str,
 ) -> Option<&'a str> {
     arena
-        .visible_entities(clearance)
-        .find(|entity| {
-            entity.hard_anchors.iter().any(|(medium, value)| {
-                value == anchor
-                    || anchor
-                        .strip_prefix(medium.as_str())
-                        .and_then(|rest| rest.strip_prefix(':'))
-                        == Some(value.as_str())
-            })
-        })
+        .speaker(clearance, anchor)
         .map(|entity| entity.canonical_name.as_str())
         .or_else(|| principal_name.filter(|_| PRINCIPAL_ANCHORS.contains(&anchor)))
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct CompiledPrompt {
+    pub(super) sources: super::identity::Sources,
     pub attachments: Vec<pcs_core::schema::MediaRef>,
     pub persona: String,
     pub frozen_turns: String,
@@ -182,6 +176,8 @@ fn append_turn(
         role: R,
         #[serde(skip_serializing_if = "Option::is_none")]
         sender: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        via: Option<&'static str>,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         interrupted: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -193,6 +189,7 @@ fn append_turn(
     let line = WireTurnLine {
         role,
         sender: turn.sender_anchor.as_deref(),
+        via: turn.observation_kind.provenance(),
         interrupted: turn.interrupted,
         trust: lower_trust(turn.label.integrity, result),
         attachments: &turn.attachments,
@@ -321,7 +318,15 @@ fn compile(
     ephemeral_tail.push_str(&excerpts);
     append_state_delta(context, &thoughts, &mut ephemeral_tail, executive);
     let kinds = append_memory(context, &mut ephemeral_tail, &mut attachments, usage);
-    append_elsewhere(context, &mut ephemeral_tail);
+    let sources = if executive
+        && personal
+        && context.label.confidentiality == ConfidentialityScope::PrincipalPrivate
+    {
+        super::identity::Sources::select(context.elsewhere)
+    } else {
+        Default::default()
+    };
+    append_elsewhere(context, &mut ephemeral_tail, &sources);
     for action in context
         .actions
         .iter()
@@ -342,6 +347,9 @@ fn compile(
     // The general warning against inferring absence always applies. Explain
     // special handling only for evidence emitted into this particular view.
     let mut task = format!("{purpose}{MEMORY_GUIDANCE}");
+    if sources.available() {
+        task.push_str(r#"当我用到不同来源的说话人关系时，把这一判断也记下来。沿用的独特经历可支持是同一人，交接、代述或更正可能表明是不同人。用 identity 记录两行 ref，例如 {"left":2,"right":1,"same":false}。没有判断就省略，不凭重名或相似内容认人。"#);
+    }
     if !personal || kinds.sealed {
         task.push_str(SEALED_GUIDANCE);
     }
@@ -354,6 +362,7 @@ fn compile(
     );
     ephemeral_tail.push_str("</current>\n");
     CompiledPrompt {
+        sources,
         attachments,
         persona,
         frozen_turns,
@@ -690,7 +699,7 @@ fn place(scope: &ConfidentialityScope, current: &ArenaKey) -> String {
     match scope {
         ConfidentialityScope::Public => "公开场域".into(),
         ConfidentialityScope::ArenaScoped(key) if key == current => "本场域".into(),
-        ConfidentialityScope::ArenaScoped(key) => format!("群聊 {key}"),
+        ConfidentialityScope::ArenaScoped(key) => format!("场域 {key}"),
         ConfidentialityScope::PrincipalPrivate => "私聊".into(),
     }
 }
@@ -710,27 +719,33 @@ fn ago(now: UnixMs, then: UnixMs) -> String {
 }
 
 /// Lower-scope turns may flow up into a principal-private prompt only.
-fn append_elsewhere(context: &PromptContext<'_>, out: &mut String) {
+fn append_elsewhere(
+    context: &PromptContext<'_>,
+    out: &mut String,
+    sources: &super::identity::Sources,
+) {
     if context.label.confidentiality != ConfidentialityScope::PrincipalPrivate
         || context.elsewhere.is_empty()
     {
         return;
     }
     out.push_str("<elsewhere>\n");
-    for turn in context.elsewhere {
+    for (row, turn) in context.elsewhere.iter().enumerate() {
         let speaker = match turn.role {
             TurnRole::Assistant => "你",
             _ => turn.speaker.as_deref().unwrap_or("对方"),
         };
-        append_line(
-            out,
-            json!({
-                "where": place(&turn.scope, context.arena_key),
-                "when": ago(context.unix_now, turn.unix_ts),
-                "speaker": speaker,
-                "said": turn.said,
-            }),
-        );
+        let mut record = json!({
+            "where": place(&turn.scope, context.arena_key),
+            "when": ago(context.unix_now, turn.unix_ts),
+            "speaker": speaker,
+            "said": turn.said,
+        });
+        if let Some(via) = turn.kind.provenance() {
+            record["via"] = json!(via);
+        }
+        sources.annotate(row, &mut record, context);
+        append_line(out, record);
     }
     out.push_str("</elsewhere>\n");
 }

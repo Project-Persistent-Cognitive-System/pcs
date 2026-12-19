@@ -23,12 +23,21 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 pub(super) struct Call {
+    /// Only a host-owned media link can supply a scoped receiver.
+    pub scope: Option<ArenaKey>,
     pub origin: Option<pcs_core::bus::RequestOrigin>,
     pub ctx: ActionContext,
     pub request: wire::Execute,
     pub reply: oneshot::Sender<Result<Value>>,
 }
 
+fn minimum(scope: &Option<ArenaKey>) -> pcs_core::security::IntegrityLevel {
+    if scope.is_some() {
+        pcs_core::security::IntegrityLevel::UntrustedExternal
+    } else {
+        MIN
+    }
+}
 struct Active {
     call: Call,
     deadline: Instant,
@@ -56,7 +65,13 @@ fn project(env: &Environment, b: &Binding, run: &Active) -> Result<ContextView> 
         .ok_or("stale_task")?;
     let state = task.activity.as_ref().ok_or("discrete")?;
     check(
-        state.revision == run.call.request.revision && task.arena_key.as_ref() == b.arena,
+        state.revision == run.call.request.revision
+            && task.arena_key.as_ref()
+                == run
+                    .call
+                    .scope
+                    .as_ref()
+                    .map_or(b.arena.as_str(), AsRef::as_ref),
         "stale_view",
     )?;
     view.intent = state.instruction.clone();
@@ -134,7 +149,14 @@ impl Active {
         request.expires_ms = expires_ms(TTL);
         run.call
             .ctx
-            .authorize_receiver(request.revision, &b.arena.as_str().into(), MIN)
+            .authorize_receiver(
+                request.revision,
+                &run.call
+                    .scope
+                    .clone()
+                    .unwrap_or_else(|| b.arena.as_str().into()),
+                minimum(&run.call.scope),
+            )
             .map_err(|_| "revoked")?;
         data.try_send(Body::Execute(request.clone()))
             .map_err(|_| "backpressure")?;
@@ -149,7 +171,15 @@ impl Active {
         if self.projected != next {
             self.call
                 .ctx
-                .authorize_receiver(self.call.request.revision, &b.arena.as_str().into(), MIN)
+                .authorize_receiver(
+                    self.call.request.revision,
+                    &self
+                        .call
+                        .scope
+                        .clone()
+                        .unwrap_or_else(|| b.arena.as_str().into()),
+                    minimum(&self.call.scope),
+                )
                 .map_err(|_| "revoked")?;
             next.version = next.version.checked_add(1).ok_or("view_version")?;
             data.try_send(Body::Project(wire::Project {
@@ -231,7 +261,7 @@ impl Active {
             && self
                 .call
                 .ctx
-                .authorize_receiver(req.revision, arena, MIN)
+                .authorize_receiver(req.revision, arena, minimum(&self.call.scope))
                 .is_err()
         {
             return self.abort(control);
@@ -260,7 +290,11 @@ impl Active {
         let live = !self.revoking
             && Instant::now() < self.deadline
             && req.revision == m.revision
-            && self.call.ctx.check_receipt_scope(arena, MIN).is_ok();
+            && self
+                .call
+                .ctx
+                .check_receipt_scope(arena, minimum(&self.call.scope))
+                .is_ok();
         // Yield permits a terminal receipt for the committed prefix, never a new action.
         let result = if live && m.ok && m.value_json.len() <= 65536 {
             if self.phase == Phase::Yielding {
@@ -269,7 +303,7 @@ impl Active {
                 && self
                     .call
                     .ctx
-                    .authorize_receiver(req.revision, arena, MIN)
+                    .authorize_receiver(req.revision, arena, minimum(&self.call.scope))
                     .is_ok()
             {
                 serde_json::from_slice(&m.value_json).map_err(|_| "invalid_result")
@@ -307,8 +341,9 @@ pub(super) async fn dispatch(
     env: &Environment,
     b: &Binding,
     usage: &super::package::Usage,
+    ports: &super::communication::Registration,
 ) -> Result<()> {
-    let arena: ArenaKey = b.arena.as_str().into();
+    let mut arena: ArenaKey = b.arena.as_str().into();
     let mut current: Option<Active> = None;
     let mut control_rate = Rate {
         start: Instant::now(),
@@ -356,17 +391,23 @@ pub(super) async fn dispatch(
             }
             next=calls.recv()=>{
                 let call=next.ok_or("closed")?;
-                if current.is_some() || call.reply.is_closed() || call.ctx.authorize_receiver(call.request.revision,&arena,MIN).is_err(){
+                let target = call.scope.clone().unwrap_or_else(||b.arena.as_str().into());
+                if current.is_some() || call.reply.is_closed() || call.ctx.authorize_receiver(call.request.revision,&target,minimum(&call.scope)).is_err(){
                     let _=call.reply.send(Err("busy_or_revoked"));
                     continue;
                 }
+                arena=target;
                 let active=Active::open(env,b,call,&conn.data)?;
                 if !b.projections.is_empty(){updates=active.view.as_ref().map(|v|v.changes.clone());}
                 current=Some(active);
             }
             frame=conn.data.recv()=>{
-                data_rate.record()?;
                 let body=frame.map_err(|_|"data")?;
+                if let Body::Port(p)=body {
+                    ports.receive(p)?;
+                    continue;
+                }
+                data_rate.record()?;
                 match body{
                     Body::Result(outcome)=>{
                         previous=outcome.task.clone();
@@ -390,6 +431,15 @@ pub(super) async fn dispatch(
                             provider_id:usage.provider.clone(),model_id:usage.model.clone(),
                             units:u.units,audio_ms:usage.audio_ms,offline:usage.simulated,
                         });
+                    }
+                    Body::Observe(o) if ports.scoped_observations() => {
+                        let observation = current.as_ref().filter(|r|r.call.scope.is_some() && !r.revoking && r.phase==Phase::Running && r.call.request.task==o.task && o.attachments.is_empty() && b.observe)
+                            .and_then(|r|Some((r.call.ctx.task_id,Arc::downgrade(r.view.as_ref()?))));
+                        if let Some((task,view))=observation {
+                            ports.transcript(task,&o,view)?;
+                        } else {
+                            conn.data.try_send(Body::Reply(wire::Reply{id:o.id,ok:false,value_json:b"null".as_slice().into(),error:String::new()})).map_err(|_|"backpressure")?;
+                        }
                     }
                     service=>{
                         let link=if let Body::Observe(o)=&service {

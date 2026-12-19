@@ -69,6 +69,8 @@ fn name_methods(
 
 #[derive(Deserialize)]
 struct Plan {
+    #[serde(skip)]
+    identity: Option<pcs_core::agency::IdentityEvidence>,
     actions: Vec<PlannedAction>,
     #[serde(default)]
     thought: Option<Value>,
@@ -118,6 +120,7 @@ impl Appraisal {
         // Topic and need come from the original scoped observation. The
         // planner cannot grant itself evidence, another subject or an action.
         Ok(Plan {
+            identity: None,
             actions: Vec::new(),
             thought: Some(json!({
                 "topic":subject.topic, "need":subject.need, "note":answer.reason,
@@ -305,6 +308,7 @@ impl ExecutiveEngine {
             (
                 Gear::Gear1,
                 Plan {
+                    identity: None,
                     thought: None,
                     actions: vec![PlannedAction {
                         action_id: action.action_id.clone(),
@@ -488,6 +492,7 @@ impl ExecutiveEngine {
             return Ok(None);
         }
         Ok(Some(ConsciousWave {
+            identity: plan.identity.map(Arc::new),
             deliberation,
             wave_id,
             arena_cap: stimulus.arena_cap,
@@ -540,7 +545,7 @@ impl ExecutiveEngine {
         };
         let value = tokio::select! {
             biased;
-            () = cancel.cancelled() => return Ok(Plan{actions: Vec::new(), thought: None}),
+            () = cancel.cancelled() => return Ok(Plan{identity: None, actions: Vec::new(), thought: None}),
             result = tokio::time::timeout(PLANNING_TIMEOUT, self.cortices.plan(scope,
                 &instruction,
                 &schema, stimulus.qos)) => {
@@ -562,12 +567,14 @@ impl ExecutiveEngine {
                         && c.visible(stimulus.arena_cap.key(), label, now)
                 })
                 .ok_or_else(|| PcsError::Cancelled("appraisal superseded".into()))?;
-            return Appraisal::resolve(value, subject);
+            return Appraisal::resolve(value.value, subject);
         }
-        let plan: Plan = serde_json::from_value(value).map_err(|error| PcsError::Inference {
-            message: format!("invalid executive action plan: {error}"),
-            retriable: false,
-        })?;
+        let mut plan: Plan =
+            serde_json::from_value(value.value).map_err(|error| PcsError::Inference {
+                message: format!("invalid executive action plan: {error}"),
+                retriable: false,
+            })?;
+        plan.identity = value.identity;
         Ok(plan)
     }
 
@@ -693,7 +700,7 @@ mod tests {
             _: &'a str,
             schema: &'a Value,
             _: QoSClass,
-        ) -> BoxFuture<'a, Result<Value, PcsError>> {
+        ) -> BoxFuture<'a, Result<pcs_core::ports::PlanOutput, PcsError>> {
             Box::pin(async move {
                 self.0.fetch_add(1, Ordering::Relaxed);
                 let actions = &schema["properties"]["actions"];
@@ -713,7 +720,7 @@ mod tests {
                 }
                 if let Some(value) = &self.2 {
                     tokio::task::yield_now().await;
-                    return Ok(value.clone());
+                    return Ok(value.clone().into());
                 }
                 if let Some(started) = &self.1 {
                     let _ = started.send(scope.cancel_token.clone());
@@ -725,7 +732,7 @@ mod tests {
                     IntegrityLevel::UntrustedExternal
                 );
                 Ok(
-                    json!({"actions":[{"action_id":"restricted"},{"action_id":"say","args":{"instruction":"reply"}}]}),
+                    json!({"actions":[{"action_id":"restricted"},{"action_id":"say","args":{"instruction":"reply"}}]}).into(),
                 )
             })
         }
@@ -749,6 +756,8 @@ mod tests {
             },
             trigger_seq: 7,
             trigger_tail: Arc::from([TurnEntry {
+                observation_kind: Default::default(),
+                observation: None,
                 attachments: Vec::new(),
                 sender_anchor: None,
                 interrupted: false,

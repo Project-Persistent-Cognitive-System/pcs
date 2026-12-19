@@ -861,7 +861,22 @@ impl PerceptRouter {
         Ok(())
     }
     pub fn route(&self, cap: &ArenaCap, percept: Percept) -> Result<Arc<StampedPercept>, PcsError> {
-        self.enqueue(cap, percept, None)
+        self.route_from(cap, percept, Default::default())
+    }
+
+    /// Only the adapter can label a transport path. Reports and signals
+    /// never identify a speaker even when the connection has a peer.
+    pub fn route_from(
+        &self,
+        cap: &ArenaCap,
+        mut percept: Percept,
+        kind: crate::schema::ObservationKind,
+    ) -> Result<Arc<StampedPercept>, PcsError> {
+        use crate::schema::ObservationKind;
+        if matches!(kind, ObservationKind::Signal | ObservationKind::Report) {
+            percept.sender_anchor = None;
+        }
+        self.enqueue(cap, percept, None, kind)
     }
 
     /// A cue changes the question asked of the executive. Only the mind writer
@@ -879,7 +894,7 @@ impl PerceptRouter {
             crate::agency::Cue::Concern(id, revision) => Some((id, revision)),
             _ => None,
         };
-        self.enqueue(cap, percept, concern)
+        self.enqueue(cap, percept, concern, Default::default())
     }
 
     fn enqueue(
@@ -887,6 +902,7 @@ impl PerceptRouter {
         cap: &ArenaCap,
         percept: Percept,
         concern: Option<(Uuid, u64)>,
+        observation_kind: crate::schema::ObservationKind,
     ) -> Result<Arc<StampedPercept>, PcsError> {
         self.state.verifier.verify(cap)?;
         if !percept.label.can_flow_to(cap.clearance()) {
@@ -909,6 +925,7 @@ impl PerceptRouter {
                 bucket.attention.clear();
             }
             let frame = Arc::new(StampedPercept {
+                observation_kind,
                 attachments: percept.attachments,
                 percept_id: percept.percept_id,
                 arena_key: cap.key().clone(),

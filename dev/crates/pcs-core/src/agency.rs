@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 mod decision;
+mod identity;
 pub use decision::{Competition, Decision, DecisionNote, Disposition, Source};
+pub use identity::{IdentityEvidence, Witness};
 
 use crate::{
     clock::UnixMs,
@@ -222,6 +224,7 @@ impl Concern {
 pub struct Agency {
     #[serde(skip)]
     recent_decisions: Arc<VecDeque<DecisionNote>>,
+    identities: Arc<VecDeque<IdentityEvidence>>,
     pub practice: Arc<crate::practice::Practice>,
     pub concerns: VecDeque<Arc<Concern>>,
     /// Replaying old work after a restart cannot mint fresh evidence.

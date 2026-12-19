@@ -323,6 +323,24 @@ def exercise_migration(binary, directory, port):
     print("PASS: legacy static fixture and explicit migration")
 
 
+def prepare_windows_owner_fixture(directory):
+    # Reproduce a new folder on a volume granting Modify but no WRITE_OWNER.
+    # The owner can still remove the denial by applying a private DACL.
+    (directory / "control-auth.d").mkdir()
+    script = """
+$ErrorActionPreference = 'Stop'
+$p = [IO.Path]::GetFullPath('control-auth.d')
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+$acl = [IO.Directory]::GetAccessControl($p)
+if (!$acl.GetOwner([Security.Principal.SecurityIdentifier]).Equals($sid)) { $acl.SetOwner($sid) }
+$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, 'TakeOwnership', 'Deny'))
+[IO.Directory]::SetAccessControl($p, $acl)
+"""
+    shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", script],
+                   check=True, cwd=directory, timeout=15)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     executable = "pcs-app.exe" if os.name == "nt" else "pcs-app"
@@ -333,6 +351,8 @@ def main():
         root = Path(temp)
         fresh = root / "fresh"
         fresh.mkdir()
+        if os.name == "nt":
+            prepare_windows_owner_fixture(fresh)
         app = App(binary, fresh)
         # Bootstrap emits the normal configuration at its documented default port.
         with socket.socket() as cold_port:

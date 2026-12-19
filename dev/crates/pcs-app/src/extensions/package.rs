@@ -40,6 +40,10 @@ pub(super) struct Binding {
     pub effects: BTreeMap<String, String>,
     #[serde(default)]
     pub projections: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_root: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
     pub revision: u64,
 }
 
@@ -57,6 +61,8 @@ pub(super) struct Manifest {
     id: String,
     pub version: String,
     pub runtime: Runtime,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
     observe: bool,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub state_schema: Option<u32>,
@@ -274,6 +280,11 @@ pub(super) fn parse(raw: &[u8]) -> Result<Bindings> {
     )?;
     let mut instances = Bindings::new();
     for b in plan.enabled {
+        // Account management can run entirely outside the observation and action lanes.
+        let interaction_only = b.features.iter().any(|f| f == "interaction.v1")
+            && b.features
+                .iter()
+                .all(|f| matches!(f.as_str(), "interaction.v1" | "native.v1"));
         check(
             identifier(&b.id)
                 && identifier(&b.instance)
@@ -283,7 +294,7 @@ pub(super) fn parse(raw: &[u8]) -> Result<Bindings> {
                     .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
                 && ARENAS.contains(&b.arena.as_str())
                 && b.revision != 0
-                && (b.observe || !b.actions.is_empty())
+                && (b.observe || !b.actions.is_empty() || interaction_only)
                 && b.actions.len() <= 8
                 && unique(&b.actions)
                 && b.actions.iter().all(|n| identifier(n))
@@ -350,6 +361,26 @@ impl Binding {
             "manifest",
         )?;
         super::settings::validate_manifest(&m)?;
+        check(
+            m.features.iter().all(|f| match f.as_str() {
+                "interaction.v1" | "endpoint.v1" | "media.v1" => true,
+                "native.v1" => matches!(m.runtime, Runtime::Node),
+                _ => false,
+            }) && m.features.iter().collect::<BTreeSet<_>>().len() == m.features.len()
+                && self.features.iter().collect::<BTreeSet<_>>().len() == self.features.len()
+                && self.features.iter().all(|f| m.features.contains(f))
+                && self.features.iter().any(|f| f == "native.v1") == self.native_root.is_some(),
+            "features",
+        )?;
+        if let Some(root) = &self.native_root {
+            check(
+                root.is_absolute()
+                    && root
+                        .ancestors()
+                        .all(|p| p.symlink_metadata().is_ok_and(|m| m.is_dir() && plain(&m))),
+                "native_root",
+            )?;
+        }
         let mut names = BTreeSet::new();
         for a in &m.actions {
             check(
@@ -442,6 +473,19 @@ mod tests {
         assert!(read(dir.path()).is_err());
         fs::write(&path, json!({"version":2,"enabled":[b]}).to_string())?;
         assert_eq!(read(dir.path())?.ok_or("binding")?.len(), 1);
+        let mut login = b;
+        login["observe"] = json!(false);
+        for (features, allowed) in [
+            (json!(["interaction.v1"]), true),
+            (json!(["interaction.v1", "native.v1"]), true),
+            (json!(["native.v1"]), false),
+            (json!(["interaction.v1", "endpoint.v1"]), false),
+            (json!(["interaction.v1", "media.v1"]), false),
+        ] {
+            login["features"] = features;
+            let plan = serde_json::to_vec(&json!({"version":2,"enabled":[login]}))?;
+            assert_eq!(parse(&plan).is_ok(), allowed, "{login}");
+        }
         Ok(())
     }
 

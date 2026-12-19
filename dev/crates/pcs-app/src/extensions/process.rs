@@ -122,6 +122,7 @@ impl CapabilityPlugin for Remote {
             };
             self.calls
                 .try_send(Call {
+                    scope: None,
                     origin: pcs_core::bus::RequestOrigin::current(),
                     ctx,
                     request,
@@ -152,6 +153,7 @@ fn command(
     runtime: Runtime,
     path: &Path,
     files: &[std::path::PathBuf],
+    root: &Path,
 ) -> Result<Command> {
     let mut cmd = Command::new(b.interpreter.as_deref().unwrap_or(path));
     cmd.env_clear();
@@ -171,6 +173,22 @@ fn command(
                 let mut read = std::ffi::OsString::from("--allow-fs-read=");
                 read.push(file);
                 cmd.arg(read);
+            }
+            if let Some(native) = &b.native_root {
+                let private = super::communication::private_directory(root, b)?;
+                cmd.env("PCS_NATIVE_ROOT", native)
+                    .env("PCS_PRIVATE_ROOT", &private)
+                    .arg("--allow-addons")
+                    .arg("--allow-child-process");
+                for (option, dir) in [
+                    ("--allow-fs-read=", native),
+                    ("--allow-fs-read=", &private),
+                    ("--allow-fs-write=", &private),
+                ] {
+                    let mut arg = std::ffi::OsString::from(option);
+                    arg.push(dir);
+                    cmd.arg(arg);
+                }
             }
             cmd.arg(path);
         }
@@ -262,6 +280,7 @@ pub(super) async fn serve(
     } else {
         None
     };
+    let mut inbox = super::communication::Inbox::new(&env.database, &b, stop.clone());
     let mut services = Services {
         arena,
         ingress,
@@ -272,7 +291,7 @@ pub(super) async fn serve(
     };
     check(!stop.is_cancelled(), "revoked")?;
     let server = Server::bind(generation.to_string()).map_err(|_| "bind")?;
-    let mut child = command(&b, manifest.runtime, &entry, &activation.files)?
+    let mut child = command(&b, manifest.runtime, &entry, &activation.files, &env.root)?
         .spawn()
         .map_err(|_| "spawn")?;
     let mut connection = None;
@@ -294,7 +313,7 @@ pub(super) async fn serve(
             conn.control.try_send(Body::Activate(wire::Activate{
                 id:b.id.clone(),instance:b.instance.clone(),version:manifest.version.clone(),
                 arena:b.arena.clone(),offline:env.offline,observe:b.observe,actions:b.actions.clone(),
-                storage:b.storage,settings_json:activation.settings.into()
+                features:b.features.clone(),storage:b.storage,settings_json:activation.settings.into()
             })).map_err(|_|"activate")?;
             timeout(TTL,async {
                 for _ in 0..32 {
@@ -310,17 +329,25 @@ pub(super) async fn serve(
                 Err("activation_limit")
             }).await.map_err(|_|"activation_timeout")??;
             let (calls,rx)=mpsc::channel(1);
-            let capabilities=exports(&b,manifest,generation,&calls,&stop,&links);
+            let voice=manifest.actions.iter().find(|a|a.continuous && a.resource.as_deref()==Some("speech") && b.actions.contains(&a.name)).map(|a|a.name.clone());
+            // A linked speech action has no standalone receiver. Only the host
+            // may issue its per-call session, never a model-supplied argument.
+            let mut capabilities=exports(&b,manifest,generation,&calls,&stop,&links);
+            if b.features.iter().any(|f|f=="media.v1") && b.settings["realtime"]==true {
+                capabilities.retain(|cap|Some(&cap.action.name)!=voice.as_ref());
+            }
             let (activate,start)=oneshot::channel();
             tx.send(Ready{capabilities,activate,links}).map_err(|_|"host_closed")?;
             start.await.map_err(|_|"activation")?;
             conn.control.try_send(Body::Start(wire::Empty{})).map_err(|_|"start")?;
             let (requests,worker)=mpsc::channel(4);
             let replies=conn.data.sender();
+            let (ports,events)=env.comms.attach(&b,generation,replies.clone(),calls,voice,stop.clone())?;
             tokio::select!{
+                event=inbox.run(&ports,events)=>event,
                 service=services.run(worker,replies)=>service,
                 _=child.wait()=>Err("exit"),
-                event=bridge::dispatch(conn,rx,requests,&env,&b,&activation.usage)=>event,
+                event=bridge::dispatch(conn,rx,requests,&env,&b,&activation.usage,&ports)=>event,
             }
         }=>r
     };
@@ -335,6 +362,7 @@ pub(super) async fn serve(
         let _ = child.kill().await;
     }
     drop(connection);
+    inbox.drain().await?;
     if let Some(store) = services.store {
         store.drain().await.map_err(|_| "drain")?;
     }
@@ -379,6 +407,11 @@ fn exports(
                 channel,
                 effect
             ]));
+            let identity = if b.features.is_empty() {
+                identity
+            } else {
+                super::routes::fingerprint(&json!([identity, b.features, b.native_root]))
+            };
             Arc::new(Remote {
                 owner,
                 effect,

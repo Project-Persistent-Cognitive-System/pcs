@@ -39,7 +39,7 @@ enum Purpose<'a> {
 const ALIGN_TIMEOUT: Duration = Duration::from_millis(50);
 const ELSEWHERE_WINDOW_MS: i64 = 30 * 60 * 1000;
 const ELSEWHERE_TURNS: usize = 6;
-const ELSEWHERE_CHARS: usize = 200;
+pub(super) const ELSEWHERE_CHARS: usize = 200;
 
 type Contexts = BTreeMap<ArenaKey, Arc<ArenaContextSnapshot>>;
 
@@ -103,7 +103,9 @@ fn elsewhere(
     turns
         .into_iter()
         .skip(skip)
-        .map(|(_, context, turn)| ElsewhereTurn {
+        .map(|(key, context, turn)| ElsewhereTurn {
+            witness: super::identity::witness(key, context, turn),
+            kind: turn.observation_kind,
             scope: turn.label.confidentiality.clone(),
             role: turn.role,
             speaker: turn
@@ -257,12 +259,20 @@ impl CorticalHub {
         let empty = ArenaContextSnapshot::default();
         let unix_now = self.clock.unix_now();
         let principal = principal_name(&contexts, &config.seeds);
-        let elsewhere = if *scope.arena_cap.clearance() == ConfidentialityScope::PrincipalPrivate {
-            elsewhere(&contexts, arena_key, principal, unix_now)
-        } else {
-            Vec::new()
-        };
+        let mut elsewhere =
+            if *scope.arena_cap.clearance() == ConfidentialityScope::PrincipalPrivate {
+                elsewhere(&contexts, arena_key, principal, unix_now)
+            } else {
+                Vec::new()
+            };
         let executive = scope.task == ModelTaskRole::ExecutivePlanner;
+        if !executive
+            || !matches!(&purpose, Purpose::Planning(schema) if schema.pointer("/properties/thought").is_some())
+        {
+            for row in &mut elsewhere {
+                row.witness = None;
+            }
+        }
         // Recall may have taken long enough to change the live catalogue,
         // ordering or availability. Describe exactly what the signer offered.
         let context = PromptContext {
@@ -464,7 +474,7 @@ impl CorticesPort for CorticalHub {
         instruction: &'a str,
         response_schema: &'a Value,
         qos: QoSClass,
-    ) -> BoxFuture<'a, Result<Value, PcsError>> {
+    ) -> BoxFuture<'a, Result<pcs_core::ports::PlanOutput, PcsError>> {
         Box::pin(async move {
             let review = scope.task == pcs_core::schema::ModelTaskRole::IntrospectionReviewer;
             let request = if review {
@@ -498,28 +508,46 @@ impl CorticesPort for CorticalHub {
             let compiled = self
                 .compile(&scope, &guidance, query, Purpose::Planning(response_schema))
                 .await?;
+            let extended = compiled.sources.schema(response_schema);
             let prompt = compiled.render();
             let input = GeneratorInput {
                 attachments: &compiled.attachments,
-                task: scope.task,
+                task: scope.task.clone(),
                 prompt: &prompt,
                 segments: Some(PromptSegments {
                     persona: &compiled.persona,
                     frozen_turns: &compiled.frozen_turns,
                     ephemeral_tail: &compiled.ephemeral_tail,
                 }),
-                response_schema: Some(response_schema),
+                response_schema: Some(extended.as_ref().unwrap_or(response_schema)),
             };
-            let cancel = scope.cancel_token;
+            let cancel = &scope.cancel_token;
             let output = tokio::select! {
                 biased;
                 () = cancel.cancelled() => return Err(cancelled()),
                 result = self.generator.generate(&input, qos, cancel.clone()) => result?,
             };
-            serde_json::from_str(&output.text).map_err(|error| PcsError::Inference {
-                message: format!("invalid structured plan: {error}"),
-                retriable: false,
-            })
+            self.verify_scope(&scope)?;
+            let value =
+                serde_json::from_str(&output.text).map_err(|error| PcsError::Inference {
+                    message: format!("invalid structured plan: {error}"),
+                    retriable: false,
+                })?;
+            let identity = compiled.sources.resolve(&value).filter(|report| {
+                // Recheck the exact sources at use time. Edits, eviction and
+                // reattribution during a generation cannot silently retarget it.
+                let latest = self.world.contexts.load();
+                report.pair.iter().all(|w| {
+                    latest.get(&w.arena).is_some_and(|arena| {
+                        arena.frozen_turns.iter().any(|turn| {
+                            turn.observation == Some(w.event)
+                                && super::identity::witness(&w.arena, arena, turn).as_ref()
+                                    == Some(w)
+                        })
+                    })
+                })
+            });
+            Ok(pcs_core::ports::PlanOutput { value, identity })
         })
     }
 }
@@ -547,6 +575,8 @@ mod tests {
         at: UnixMs,
     ) -> TurnEntry {
         TurnEntry {
+            observation_kind: Default::default(),
+            observation: None,
             attachments: Vec::new(),
             arena_seq: seq,
             role,
@@ -591,6 +621,68 @@ mod tests {
             }],
             seed_episodes: Vec::new(),
         }
+    }
+
+    #[test]
+    fn only_distinct_native_speaker_rows_can_be_cited() {
+        use crate::cortices::identity::Sources;
+        use pcs_core::schema::ObservationKind;
+        use serde_json::json;
+        let mut contexts = Contexts::new();
+        for (i, kind) in [
+            ObservationKind::Direct,
+            ObservationKind::Relay,
+            ObservationKind::Report,
+            ObservationKind::Signal,
+            ObservationKind::Transcript,
+            ObservationKind::Direct,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let name = format!("place-{i}");
+            let key = ArenaKey::from(name.as_str());
+            let scope = ConfidentialityScope::ArenaScoped(key.clone());
+            let mut line = turn(
+                1,
+                TurnRole::User,
+                Some(&name),
+                "same display text",
+                &scope,
+                UnixMs(i as i64),
+            );
+            line.observation_kind = kind;
+            // The final row represents a legacy checkpoint without provenance.
+            line.observation = (i != 5).then(uuid::Uuid::now_v7);
+            let actor = entity(&name, "same", "test", &name);
+            contexts.insert(
+                key,
+                Arc::new(ArenaContextSnapshot {
+                    entities: BTreeMap::from([(actor.entity_id.clone(), actor)]),
+                    frozen_turns: Arc::from([line]),
+                    ..Default::default()
+                }),
+            );
+        }
+        let rows = elsewhere(&contexts, &"current".into(), None, UnixMs(10));
+        let base = json!({"properties":{"actions":{}}});
+        assert_eq!(Sources::select(&rows[..4]).schema(&base), None);
+        let sources = Sources::select(&rows);
+        let schema = sources.schema(&base);
+        assert_eq!(
+            schema
+                .as_ref()
+                .and_then(|s| s.pointer("/properties/identity/properties/left/enum")),
+            Some(&json!([1, 5]))
+        );
+        let claim = |right| json!({"identity":{"left":1,"right":right,"same":true}});
+        assert!(sources.resolve(&claim(5)).is_some());
+        for invalid in [0, 1, 2, 3, 4, 6, 7] {
+            assert!(sources.resolve(&claim(invalid)).is_none());
+        }
+        let mut injected = claim(5);
+        injected["identity"]["entity_id"] = json!("someone");
+        assert!(sources.resolve(&injected).is_none());
     }
 
     #[test]

@@ -1131,6 +1131,7 @@ mod tests {
         track: Option<&str>,
     ) -> ConsciousWave {
         ConsciousWave {
+            identity: None,
             deliberation: None,
             wave_id: Uuid::now_v7(),
             arena_cap: cap.clone(),
@@ -1139,6 +1140,8 @@ mod tests {
             needs_deep_recall: false,
             trigger_seq: stimulus.arena_seq,
             trigger_tail: Arc::from([TurnEntry {
+                observation_kind: Default::default(),
+                observation: None,
                 attachments: Vec::new(),
                 sender_anchor: None,
                 interrupted: false,
@@ -2519,6 +2522,7 @@ mod tests {
             ..low.clone()
         };
         let frame = |seq, key: &ArenaKey, label: &SecurityLabel, content: &str| StampedPercept {
+            observation_kind: Default::default(),
             attachments: Vec::new(),
             arena_key: key.clone(),
             arena_seq: seq,
@@ -2531,6 +2535,8 @@ mod tests {
             mono_ts: MonoMs(0),
         };
         let turn = |seq, label: &SecurityLabel, content: &str| TurnEntry {
+            observation_kind: Default::default(),
+            observation: None,
             attachments: Vec::new(),
             arena_seq: seq,
             role: TurnRole::User,

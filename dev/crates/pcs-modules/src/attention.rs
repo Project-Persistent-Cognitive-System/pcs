@@ -383,6 +383,9 @@ impl Assessment {
         let trigger_tail: Arc<[TurnEntry]> = percepts
             .iter()
             .map(|frame| TurnEntry {
+                observation_kind: frame.observation_kind,
+                observation: (frame.origin_class == PerceptOriginClass::External)
+                    .then_some(frame.percept_id),
                 attachments: frame.attachments.clone(),
                 sender_anchor: frame.sender_anchor.clone(),
                 interrupted: false,
@@ -758,7 +761,7 @@ mod tests {
             _: &'a str,
             _: &'a Value,
             _: QoSClass,
-        ) -> BoxFuture<'a, Result<Value, PcsError>> {
+        ) -> BoxFuture<'a, Result<pcs_core::ports::PlanOutput, PcsError>> {
             Box::pin(async { Err(PcsError::Config("unexpected plan".into())) })
         }
     }

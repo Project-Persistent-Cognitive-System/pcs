@@ -449,6 +449,7 @@ impl ScopedCorticesFacade {
                     .plan(self.scope(&label, task), instruction, response_schema, qos)
             }))
             .await
+            .map(|output| output.value)
     }
 }
 
@@ -611,19 +612,19 @@ mod tests {
             instruction: &'a str,
             _schema: &'a Value,
             _qos: QoSClass,
-        ) -> BoxFuture<'a, Result<Value, PcsError>> {
+        ) -> BoxFuture<'a, Result<crate::ports::PlanOutput, PcsError>> {
             if instruction == "origin" {
                 Box::pin(async move {
                     let observed = crate::bus::RequestOrigin::current()
                         .ok_or_else(|| PcsError::Config("missing provenance".into()))?;
                     assert_eq!(&observed.label, _scope.security_label);
                     assert_eq!(observed.label.integrity, IntegrityLevel::UntrustedExternal);
-                    Ok(json!({"id":observed.request,"wave":observed.wave}))
+                    Ok(json!({"id":observed.request,"wave":observed.wave}).into())
                 })
             } else if instruction == "pending" {
                 Box::pin(pending())
             } else {
-                Box::pin(async { Ok(json!({"ok": true})) })
+                Box::pin(async { Ok(json!({"ok": true}).into()) })
             }
         }
     }

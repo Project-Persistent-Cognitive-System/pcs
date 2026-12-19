@@ -317,6 +317,21 @@ pub struct CortexScope<'a> {
     pub cancel_token: CancellationToken,
 }
 
+/// Host-validated provenance travels outside model-authored JSON.
+pub struct PlanOutput {
+    pub value: Value,
+    pub identity: Option<crate::agency::IdentityEvidence>,
+}
+
+impl From<Value> for PlanOutput {
+    fn from(value: Value) -> Self {
+        Self {
+            value,
+            identity: None,
+        }
+    }
+}
+
 /// Cognitive services used by the lease facade, distinct from raw model drivers.
 pub trait CorticesPort: Send + Sync + 'static {
     fn judge<'a>(
@@ -339,7 +354,7 @@ pub trait CorticesPort: Send + Sync + 'static {
         instruction: &'a str,
         response_schema: &'a Value,
         qos: QoSClass,
-    ) -> BoxFuture<'a, Result<Value, PcsError>>;
+    ) -> BoxFuture<'a, Result<crate::ports::PlanOutput, PcsError>>;
 }
 
 pub trait CapabilityPlugin: Send + Sync + 'static {

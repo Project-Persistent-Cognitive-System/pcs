@@ -1856,6 +1856,8 @@ mod tests {
         let persona: PersonaManifest =
             toml::from_str(include_str!("../../../config/personas/default.toml"))?;
         let history = [TurnEntry {
+            observation_kind: Default::default(),
+            observation: None,
             role: TurnRole::Assistant,
             content: "UNIQUE_DELIVERED_TURN".into(),
             label: SecurityLabel {
