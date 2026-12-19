@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-12-01T12:37:56Z",
-  "updated_at": "2026-12-19T22:48:45Z",
+  "updated_at": "2026-12-19T23:18:28Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -58,9 +58,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "df5acb58300074f6fb3166897541cf148425df921b3714b2f4dddb999a40d910",
-      "size": 108544,
-      "normalized_sha256": "df5acb58300074f6fb3166897541cf148425df921b3714b2f4dddb999a40d910"
+      "sha256": "511b2877bc8131a30325c63339f7e392aa01f2fc50d9ae1e18f34371b9701e34",
+      "size": 108997,
+      "normalized_sha256": "511b2877bc8131a30325c63339f7e392aa01f2fc50d9ae1e18f34371b9701e34"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -388,9 +388,9 @@
     },
     "dev/crates/pcs-app/src/extensions/settings/assets.rs": {
       "role": "index",
-      "sha256": "a0f42e731232389a4a2ad8dab55cd9fc15e0ea6c8dd48c4910466e30e5f291ec",
-      "size": 6201,
-      "normalized_sha256": "a0f42e731232389a4a2ad8dab55cd9fc15e0ea6c8dd48c4910466e30e5f291ec"
+      "sha256": "29d4d63384fa8373782fbd102a6a0e104dbbadcaa26a6ed152075eb27f63c389",
+      "size": 6993,
+      "normalized_sha256": "29d4d63384fa8373782fbd102a6a0e104dbbadcaa26a6ed152075eb27f63c389"
     },
     "dev/crates/pcs-app/src/extensions/settings/catalog.rs": {
       "role": "index",
@@ -412,9 +412,9 @@
     },
     "dev/crates/pcs-app/src/extensions/settings/tests.rs": {
       "role": "index",
-      "sha256": "a86ae35954f2ba5d7dd7c145d2b24433dc68902e4145ba42839b6a402e413b2b",
-      "size": 9479,
-      "normalized_sha256": "a86ae35954f2ba5d7dd7c145d2b24433dc68902e4145ba42839b6a402e413b2b"
+      "sha256": "fb8f9ebbd69674a4e7c3c8998344c4a2dbab80d415a1f038b852ee17dc6f713d",
+      "size": 11645,
+      "normalized_sha256": "fb8f9ebbd69674a4e7c3c8998344c4a2dbab80d415a1f038b852ee17dc6f713d"
     },
     "dev/crates/pcs-app/src/lib.rs": {
       "role": "index",

@@ -1,6 +1,6 @@
 //! Opaque uploads are staged for one package digest, instance, arena, field and kind.
 //! Local manager file paths remain private. The control plane accepts no caller paths.
-use super::super::package::plain;
+use super::super::package::{identifier, plain};
 use super::{schema::Field, Api, Binding};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use pcs_adapters::control_plane::secure_directory;
@@ -145,6 +145,29 @@ pub(super) fn upload(
     Ok(json!({"reference":token,"configured":true}))
 }
 
+fn digest_name(name: &str) -> bool {
+    name.len() == 64
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+}
+
+// Only files created by filename() belong to the upload quota and expiry policy.
+// This directory also holds communication policies and native runtime state.
+fn upload_id(name: &str) -> Option<&str> {
+    let parts: Vec<_> = name.split('.').collect();
+    let [sha, instance, arena, field, "credential" | "media-resource", id] = parts.as_slice()
+    else {
+        return None;
+    };
+    (digest_name(sha)
+        && identifier(instance)
+        && pcs_adapters::cli_adapter::ARENAS.contains(arena)
+        && identifier(field)
+        && Uuid::parse_str(id).ok()?.to_string() == *id)
+        .then_some(*id)
+}
+
 // Under the same lock as CLI writes. Keep live refs, including any used by other instances.
 // Age uncommitted or retired uploads to allow in-flight processes and drafts to finish.
 fn collect(root: &Path, dir: &Path, mut bytes: u64) -> Api<()> {
@@ -155,30 +178,33 @@ fn collect(root: &Path, dir: &Path, mut bytes: u64) -> Api<()> {
     for item in fs::read_dir(dir).map_err(|_| 500u16)? {
         let path = item.map_err(|_| 500u16)?.path();
         let meta = path.symlink_metadata().map_err(|_| 500u16)?;
-        if !meta.is_file() || !plain(&meta) {
+        if !plain(&meta) {
             return Err(500);
         }
-        if let Some(id) = path
-            .file_name()
-            .and_then(|x| x.to_str())
-            .and_then(|name| name.rsplit('.').next())
+        let name = path.file_name().and_then(|x| x.to_str()).ok_or(500u16)?;
+        if meta.is_dir() && digest_name(name) {
+            continue;
+        }
+        if !meta.is_file() {
+            return Err(500);
+        }
+        let Some(id) = upload_id(name) else {
+            continue;
+        };
+        let key = format!("{PREFIX}{id}");
+        if meta
+            .modified()
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age > Duration::from_secs(86400))
+            && !current.values().any(|b| {
+                b.settings
+                    .as_object()
+                    .is_some_and(|m| m.values().any(|v| v == &key))
+            })
         {
-            let key = format!("{PREFIX}{id}");
-            if Uuid::parse_str(id).is_ok()
-                && meta
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.elapsed().ok())
-                    .is_some_and(|age| age > Duration::from_secs(86400))
-                && !current.values().any(|b| {
-                    b.settings
-                        .as_object()
-                        .is_some_and(|m| m.values().any(|v| v == &key))
-                })
-            {
-                fs::remove_file(path).map_err(|_| 500u16)?;
-                continue;
-            }
+            fs::remove_file(path).map_err(|_| 500u16)?;
+            continue;
         }
         count += 1;
         bytes = bytes.saturating_add(meta.len());
