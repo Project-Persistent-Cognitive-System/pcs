@@ -280,6 +280,11 @@ pub(super) fn parse(raw: &[u8]) -> Result<Bindings> {
     )?;
     let mut instances = Bindings::new();
     for b in plan.enabled {
+        // Account management can run entirely outside the observation and action lanes.
+        let interaction_only = b.features.iter().any(|f| f == "interaction.v1")
+            && b.features
+                .iter()
+                .all(|f| matches!(f.as_str(), "interaction.v1" | "native.v1"));
         check(
             identifier(&b.id)
                 && identifier(&b.instance)
@@ -289,7 +294,7 @@ pub(super) fn parse(raw: &[u8]) -> Result<Bindings> {
                     .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
                 && ARENAS.contains(&b.arena.as_str())
                 && b.revision != 0
-                && (b.observe || !b.actions.is_empty())
+                && (b.observe || !b.actions.is_empty() || interaction_only)
                 && b.actions.len() <= 8
                 && unique(&b.actions)
                 && b.actions.iter().all(|n| identifier(n))
@@ -468,6 +473,19 @@ mod tests {
         assert!(read(dir.path()).is_err());
         fs::write(&path, json!({"version":2,"enabled":[b]}).to_string())?;
         assert_eq!(read(dir.path())?.ok_or("binding")?.len(), 1);
+        let mut login = b;
+        login["observe"] = json!(false);
+        for (features, allowed) in [
+            (json!(["interaction.v1"]), true),
+            (json!(["interaction.v1", "native.v1"]), true),
+            (json!(["native.v1"]), false),
+            (json!(["interaction.v1", "endpoint.v1"]), false),
+            (json!(["interaction.v1", "media.v1"]), false),
+        ] {
+            login["features"] = features;
+            let plan = serde_json::to_vec(&json!({"version":2,"enabled":[login]}))?;
+            assert_eq!(parse(&plan).is_ok(), allowed, "{login}");
+        }
         Ok(())
     }
 

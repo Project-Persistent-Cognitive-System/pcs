@@ -133,7 +133,8 @@ struct Client {
     peers: BTreeMap<String, Peer>,
     policy: Policy,
     revision: u64,
-    session: Option<Uuid>,
+    // A refresh retains the public UUID but supersedes outstanding replies.
+    session: Option<(Uuid, u64)>,
     retired: Option<Uuid>,
     pending: BTreeMap<u64, (&'static str, oneshot::Sender<Value>)>,
     next: u64,

@@ -253,7 +253,7 @@ impl Comms {
     }
     pub(crate) async fn request(&self, op: Operation, id: &str, b: Value) -> Api<Value> {
         use Operation::*;
-        let (session, generation, rx) = {
+        let (interaction, generation, cancel, rx) = {
             let mut r = self.lock();
             let c = r
                 .clients
@@ -290,6 +290,7 @@ impl Comms {
             } else {
                 let session = c
                     .session
+                    .map(|(id, _)| id)
                     .filter(|s| b["session"] == s.to_string())
                     .ok_or(404u16)?;
                 let verb = match op {
@@ -303,16 +304,29 @@ impl Comms {
                 };
                 (verb, session)
             };
+            // A read must never overtake a pending refresh/cancel or discard a
+            // one-shot image from an earlier read. Writes can supersede a poll.
+            if op == PortPoll
+                && c.session.is_some_and(|(_, request)| {
+                    c.pending
+                        .get(&request)
+                        .is_some_and(|(_, reply)| !reply.is_closed())
+                })
+            {
+                return Err(409);
+            }
             let rx = c.rpc(LOGIN, json!({"op":operation,"session":session}))?;
-            c.session = Some(session);
-            (session, c.generation, rx)
+            let interaction = (session, c.next);
+            c.session = Some(interaction);
+            (interaction, c.generation, operation == "cancel", rx)
         };
+        let (session, _) = interaction;
         let v = reply(rx).await?;
         let mut r = self.lock();
         let c = r
             .clients
             .get_mut(id)
-            .filter(|c| c.generation == generation && c.session == Some(session))
+            .filter(|c| c.generation == generation && c.session == Some(interaction))
             .ok_or(409u16)?;
         let state = v["state"]
             .as_str()
@@ -329,7 +343,7 @@ impl Comms {
                 )
             })
             .ok_or(503u16)?;
-        if op == PortEnd || state == "cancelled" {
+        if cancel || state == "cancelled" {
             c.retired = Some(session);
             c.session = None;
         }
@@ -337,25 +351,74 @@ impl Comms {
         if let Some(code) = reason(&v) {
             out["reason"] = json!(code)
         }
-        if matches!(state, "waiting" | "scanned") && v.get("expires_ms").is_some() {
-            let until = v["expires_ms"].as_i64().ok_or(503u16)?;
-            let now = self.0.clock.unix_now().0;
-            if until <= now {
-                out["state"] = json!("expired");
-                return Ok(out);
-            }
-            if until > now.saturating_add(900_000) {
-                return Err(503);
-            }
-            out["expires_ms"] = json!(until);
-            if let Some(png) = v["qr_png"].as_str() {
-                let data = STANDARD.decode(png).map_err(|_| 503u16)?;
-                if !data.starts_with(b"\x89PNG\r\n\x1a\n") || data.len() > 45000 {
-                    return Err(503);
-                }
-                out["qr_png"] = json!(png)
-            }
+        if !cancel {
+            project_challenge(&mut out, &v, state, self.0.clock.unix_now().0)?;
         }
         Ok(out)
+    }
+}
+
+fn project_challenge(out: &mut Value, v: &Value, state: &str, now: i64) -> Api<()> {
+    if matches!(state, "waiting" | "scanned") && v.get("expires_ms").is_some() {
+        let until = v["expires_ms"].as_i64().ok_or(503u16)?;
+        if until <= now {
+            out["state"] = json!("expired");
+            return Ok(());
+        }
+        let remaining = until.saturating_sub(now);
+        if remaining > 900_000 {
+            return Err(503);
+        }
+        out["expires_ms"] = json!(until);
+        out["expires_in_ms"] = json!(remaining);
+        if let Some(png) = v["qr_png"].as_str().filter(|_| state == "waiting") {
+            let data = STANDARD.decode(png).map_err(|_| 503u16)?;
+            if !data.starts_with(b"\x89PNG\r\n\x1a\n") || data.len() > 45000 {
+                return Err(503);
+            }
+            out["qr_png"] = json!(png)
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn challenge_clock_and_image_are_owned_by_the_host() -> Api<()> {
+        let encoded = STANDARD.encode(b"\x89PNG\r\n\x1a\n");
+        let value = json!({"expires_ms":1200,"expires_in_ms":99999,"qr_png":encoded});
+        let project = |state: &str, now: i64, input: &Value| {
+            let mut out = json!({"state":state});
+            project_challenge(&mut out, input, state, now)?;
+            Ok::<_, u16>(out)
+        };
+        let live = project("waiting", 900, &value)?;
+        assert_eq!(live["expires_ms"], 1200);
+        assert_eq!(live["expires_in_ms"], 300);
+        assert_eq!(live["qr_png"], encoded);
+        let scanned = project("scanned", 970, &value)?;
+        assert_eq!(scanned["expires_in_ms"], 230);
+        assert!(scanned.get("qr_png").is_none());
+        assert_eq!(
+            project("waiting", 1200, &value)?,
+            json!({"state":"expired"})
+        );
+        assert_eq!(project("online", 0, &value)?, json!({"state":"online"}));
+        assert_eq!(
+            project("waiting", 0, &json!({"qr_png":encoded}))?,
+            json!({"state":"waiting"})
+        );
+        assert_eq!(
+            project("waiting", 0, &json!({"expires_ms":900001})),
+            Err(503)
+        );
+        assert_eq!(
+            project("waiting", 0, &json!({"expires_ms":1,"qr_png":"bad"})),
+            Err(503)
+        );
+        Ok(())
     }
 }

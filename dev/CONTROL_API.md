@@ -197,11 +197,13 @@ The summary also reports `offline` and separate currency maps `provider_totals`,
 | 请求 | 输入 | 响应与约束 |
 |---|---|---|
 | GET /status | 无 | generation、revision、state、可空 account/reason、features、peers、voices 与可空 voice。call 仅含 phase 与 acknowledged_frames，结束后为 null。features 取 login、access、voice 的子集。无运行实例返回 404 |
-| POST /interactions | generation、kind 取 login 或 logout | 会话 UUID、generation、state、可选 qr_png、expires_ms、reason。qr_png 是 PNG 的标准 base64，expires_ms 是绝对 Unix 毫秒。等待、已扫码、在线、离线、过期、错误、撤销分别用 waiting、scanned、online、offline、expired、error、cancelled |
+| POST /interactions | generation、kind 取 login 或 logout | 会话 UUID、generation、state、可选 qr_png、expires_ms、expires_in_ms、reason。等待、已扫码、在线、离线、过期、错误、撤销分别用 waiting、scanned、online、offline、expired、error、cancelled |
 | GET /interactions/{session} | 无 | 查询本实例本代的当前登录会话。超时不重放登录动作 |
 | POST /interactions/{session}/respond | generation、action 取 refresh 或 cancel | 仅可操作匹配会话 |
 | DELETE /interactions/{session} | 空对象 | 清退。最近一次取消后可幂等清退，旧会话不得影响新登录 |
 | PUT /access | generation、revision、voice、peers 全量列表 | 每项含 id 及四个独立布尔值 receive、reply、answer、dial。仅 direct 可接听或拨出，group 不接受这两项。voice 为已授权实时实例名或 null。成功返回新状态，409 需重读，422 表示参数无效 |
+
+只有 waiting 且有有效期限时可返回 qr_png（标准 base64，解码后最多 45000 字节 PNG）。准备期间和后续轮询可以无图。expires_ms 是绝对 Unix 毫秒，expires_in_ms 由宿主按当前时钟重算，最长 900000 毫秒。远端界面以请求开始时的单调时钟加剩余期为期限，旧宿主才回退到绝对时间。同一轮只缩短期限。刷新立即撤图并开始新一轮，已扫、过期、取消、切换实例或换代时清图。并发轮询以及被新请求取代的回复可返回 409，禁止据此重放登录。
 
 授权表按插件、实例、包摘要及账号隔离，语音绑定同时校验目标包摘要。账号、目录、授权变更时重新核对端点，权限变化吊销原场域票据。用户可在 CLI 和 WebUI 使用同一套操作。登录恢复依赖插件自行验证私有会话，授权表本身无法登录。
 
