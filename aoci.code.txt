@@ -159,7 +159,7 @@ attempts.py[TO7T]: F:按真实模型协议和形态汇总M0尝试、用量覆盖
 
 ===H:/PCS/test_config/===
 TESTING.md[SQ7T]: F:界定离线鉴权与控制历史核验、隔离实例连续场景和离线记忆重评分 | R:code:test_config/control-auth-offline.py,code:dev/experiments/control_history.py,code:test_config/lightweight-tests/run.py,code:test_config/lightweight-tests/regrade-memory.py | A:--binary,run.py,regrade-memory.py | S:真实供应商调用另需明确授权。连续场景共用进程、数据库和时钟，私密阳性成立才解释公开阴性。报告不提交实例、密钥或原始会话
-control-auth-offline.py[TI7M]: F:在隔离实例核验本机配对、动态码登录、注销、双监听权限、旧令牌生成保密与迁移 | R:code:dev/CONTROL_API.md,code:dev/crates/pcs-app/src/wiring.rs,code:dev/crates/pcs-adapters/src/control_plane/auth.rs,code:test_config/TESTING.md | A:exercise_totp,exercise_debug,exercise_migration | S:用临时实例和自造凭据检查进程输出，不读取基准私钥。退出须断开SSE，重启后不可复用动态码
+control-auth-offline.py[TI7M]: F:以隔离进程检验验证器绑定、动态码防重放、注销与双监听权限、旧令牌保密和迁移 | R:code:dev/CONTROL_API.md,code:dev/crates/pcs-app/src/wiring.rs,code:dev/crates/pcs-adapters/src/control_plane/auth.rs,code:dev/crates/pcs-adapters/src/control_plane/auth/store.rs,code:test_config/TESTING.md | A:prepare_windows_owner_fixture,exercise_totp,exercise_debug,exercise_migration | S:Windows 临时目录已归当前用户且显式拒绝接管所有权，仍须能保护目录并冷启动。凭据全由夹具自造，退出须断开 SSE，重启后不可复用动态码
 
 ===H:/PCS/test_config/lightweight-tests/===
 .gitignore[FV4T]: F:排除本地连续测试的运行现场与Python缓存 | R:code:test_config/lightweight-tests/run.py | A:- | S:运行结果供本机复核，包含授权侧的合成私域历史和数据库
@@ -176,7 +176,7 @@ recall.py[TD7T]: F:用不含登记码的改写查询前段两条情景，比较�
 auth.rs[EI8L]: F:执行本机一次性配对、TOTP 核验、内存会话撤销并公开安全目录检查 | R:code:dev/crates/pcs-adapters/src/control_plane.rs,code:dev/crates/pcs-adapters/src/control_plane/auth/store.rs,code:dev/crates/pcs-app/src/extensions/settings/assets.rs | A:LocalAuth,AuthService,SessionLease,begin,login,secure_directory | S:成功时先固化动态码水位再颁发会话，重发配对码作废原待确认会话。动态码取挂钟，四小时有效期按单调时间
 
 ===H:/PCS/dev/crates/pcs-adapters/src/control_plane/auth/===
-store.rs[PS8M]: F:维护实例控制认证模式与状态，提供受保护目录、文件锁和原子替换 | R:code:dev/crates/pcs-adapters/src/control_plane/auth.rs,code:dev/crates/pcs-app/src/extensions/settings/assets.rs | A:AuthStore,StoredAuth,Binding,Pairing,Enrollment,secure_directory | S:迁移先落模式标记，未完成拒绝继续。实例锁与认证状态锁分离。Windows 设置受保护 DACL，Unix 仅所有者可访问
+store.rs[PS8M]: F:在实例私有目录中维护认证模式、配对与绑定，分锁保护运行实例和原子状态替换 | R:code:dev/crates/pcs-adapters/src/control_plane/auth.rs,code:dev/crates/pcs-app/src/extensions/settings/assets.rs,code:test_config/control-auth-offline.py | A:AuthStore,StoredAuth,Binding,Pairing,Enrollment,secure_directory | S:迁移先写模式标记，中断拒绝继续。Windows 已归当前用户时不申请写所有者权限，写后核对所有者及唯一可继承的受保护授权。Unix 禁止组和其他用户访问
 
 ===H:/PCS/dev/experiments/m1/===
 IMPACT.md[SQ7T]: F:记录M1注意门控单步归因、互动报告接续、同锚与换锚的边界对照及复跑方式 | R:code:dev/experiments/m1/impact.py,code:dev/experiments/m0/README.md,code:dev/crates/pcs-modules/src/attention.rs | A:M1-A,impact,boundary | S:默认M0没有关系调节资格。脚本阈值阳性对照只验证可达，不能并入自然频率。去重翻转只反映单步
@@ -188,11 +188,11 @@ phase.rs[TA7S]: F:在心智模块测试中比较日夜、驱力、疲劳与到�
 simulate.py[TA7S]: F:生成带退回与延迟反馈的合成决策序列，比较跨目标估计、条件启用、换策略收益和等待价值界限 | R:code:dev/experiments/m1/TRANSFER.md,code:dev/experiments/m1/README.md | A:sample,snapshot,fit,trial,summarize,main | S:按反馈到达时刻截断，排除撤回和后续尝试。潜在结局只用于模拟评估。输出新文件，禁止覆盖
 
 ===H:/PCS/dev/release/===
-README.md[SV7T]: F:说明 Windows 集成包的清单与许可核对、启动、授权、数据升级和回退 | R:code:dev/release/package.py,code:dev/release/launch.mjs,code:dev/PLUGIN_API.md,code:dev/CONTROL_API.md,code:THIRD_PARTY_NOTICES.md | A:Start.cmd,:pair,:quit,--online,sources | S:语音拆分分发须随附授权、第三方和标准库声明。需要 Node 26 和验证器，关闭网页不停止进程，插件密钥依赖文件权限
+README.md[SV7T]: F:指导 Windows 集成包校验、首次验证器配对、受权启用插件、备份升级和回退 | R:code:dev/release/package.py,code:dev/release/launch.mjs,code:dev/CONTROL_API.md,code:dev/PLUGIN_API.md,code:THIRD_PARTY_NOTICES.md | A:Start.cmd,:pair,:quit,--online,sources | S:交互启动时仅未绑定实例自动出码。配对码和二维码各五分钟，重发废止旧流程。关闭网页不退出，插件密钥依赖目录权限，拆分分发语音须保留许可和声明
 build-web.mjs[OV7T]: F:用 Vite 构建静态界面，打包生产网关并核对所用模块及样式图标的版本声明 | R:code:dev/release/launch.mjs,code:dev/release/package.py,code:webui/vite.config.ts,code:webui/server/runtime.mjs,code:webui/THIRD-PARTY.txt | A:build,rolldown,production-gateway,THIRD-PARTY.txt | S:关闭环境文件、public 和源映射，拒绝模拟依赖、动态导入及外部包。声明缺少实装版本时停止，不自行猜测许可
-launch.mjs[OV8S]: F:以 Node 托管本机生产网关和 PCS 子进程，协调端口预检、配对、标准输入、退出及回收 | R:code:dev/release/build-web.mjs,code:webui/server/runtime.mjs,code:dev/crates/pcs-app/src/lib.rs,code:dev/release/README.md | A:controlPort,checkAvailable,ready,main,--online,--port | S:固定包内实例和 IPv4 回环，只允许开启鉴权的 TOTP。默认强制离线。配对通过本地子命令，关闭浏览器不停止进程。退出超过30秒仅终止所启动的子进程
+launch.mjs[OV8S]: F:用 Node 协调本机网关与 PCS 子进程，预检端口，提示首次配对并转发输入和停机请求 | R:code:dev/release/build-web.mjs,code:webui/server/runtime.mjs,code:dev/crates/pcs-app/src/lib.rs,code:dev/release/smoke.py | A:controlPort,checkAvailable,ready,showPairingCode,main,--online | S:仅认证开启的回环 TOTP 实例，默认离线。只有未绑定且标准输入输出均为终端时才自动调用本地配对命令，重定向须显式请求。关网页不停机，超时只终止所启动子进程
 package.py[OV8M]: F:按文件白名单组装 Windows 集成包，纳入类型化 Node SDK、交互终端、语音包与许可及四仓来源清单 | R:code:dev/release/contract.py,code:dev/release/build-web.mjs,code:dev/release/smoke.py,code:dev/experiments/plugin-v2/interaction_cli.py,code:dev/plugin-kit/package.json | A:pack,validated,KIT,FILES,check_binary,rust_notices | S:以锁定目标依赖和 Rust 1.96.0 汇总声明，嵌套许可不可省略。仓外指南按固定提交解析，拒绝未列制品及重复输出
-smoke.py[TV8M]: F:核对集成包来源、摘要、许可与嵌套署名，在中文隔离路径验证网关、登录、重启和语音插件 | R:code:dev/release/package.py,code:dev/release/contract.py,code:dev/release/launch.mjs,code:dev/experiments/alpha/distribution.py,code:test_config/control-auth-offline.py | A:unpack,verify_guide_links,reject_collision,launch,exercise,voice_install | S:验收须用打包时的干净组合和可用的回环端口 8787、8788。三份许可逐字节比对。禁免鉴权，离线握手不证明云端通话
+smoke.py[TV8M]: F:验证 Windows 集成包来源、内容与许可，在中文临时路径检查门户、配对、重启和语音实例 | R:code:dev/release/package.py,code:dev/release/contract.py,code:dev/release/launch.mjs,code:dev/experiments/alpha/distribution.py,code:test_config/control-auth-offline.py | A:unpack,verify_guide_links,reject_collision,launch,exercise,voice_install | S:须用打包时的干净组合和空闲端口 8787、8788。输出接管道时就绪前不得自动出码，显式请求才可签发。禁免鉴权，离线握手不证明云端通话
 contract.py[OV9S]: F:核对四仓版本、Apache 许可原文和包继承、接口及 Git 身份，生成锁文件与来源清单 | R:code:LICENSE,code:dev/Cargo.toml,code:dev/Cargo.lock,code:dev/crates/pcs-app/src/extensions/package.rs,code:dev/release/package.py,code:.github/workflows/ci.yml | A:product_version,versions,pin,inventory,check_ref,CONTRACTS | S:只接受干净的固定组合。WebUI 与产品同号，SDK 和语音可独立。新标签须同名附注、直指目标且由远端主干或维护线包含
 
 ===H:/PCS/dev/crates/pcs-app/src/extensions/===

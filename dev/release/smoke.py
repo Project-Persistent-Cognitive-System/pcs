@@ -137,6 +137,7 @@ def launch(root, web, api, first):
         deadline = time.monotonic() + 35
         while not ready.wait(0.1):
             check(process.poll() is None and time.monotonic() < deadline, "launcher did not become ready")
+        check(pairs.empty(), "redirected launcher exposed a pairing code without a local request")
         suite["wait_listener"](web, process)
         check(exchange(web, "/_webui/runtime") == {"mode": "live", "upstream": f"http://{HOST}:{api}"},
               "wrong WebUI mode or target")

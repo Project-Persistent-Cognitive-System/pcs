@@ -199,13 +199,42 @@ pub fn secure_directory(path: &Path, _metadata: &fs::Metadata) -> io::Result<()>
     use std::{os::windows::process::CommandExt, process::Command};
     // Set an explicit protected DACL before opening any credential file.
     // The directory is sent on stdin and never interpolated into the script.
+    // Owners can normally change the DACL without WRITE_OWNER. Asking to
+    // assign the same owner nevertheless fails on Modify-only volumes.
+    const PROTECT: &str = r#"
+$ErrorActionPreference = 'Stop'
+$p = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::ReadLine()))
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+$type = [Security.Principal.SecurityIdentifier]
+$acl = [Security.AccessControl.DirectorySecurity]::new()
+if (![IO.Directory]::GetAccessControl($p).GetOwner($type).Equals($sid)) {
+    $acl.SetOwner($sid)
+}
+$acl.SetAccessRuleProtection($true, $false)
+$grant = [Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+$acl.AddAccessRule($grant)
+[IO.Directory]::SetAccessControl($p, $acl)
+$saved = [IO.Directory]::GetAccessControl($p)
+$rules = $saved.GetAccessRules($true, $true, $type)
+if (!$saved.AreAccessRulesProtected -or !$saved.GetOwner($type).Equals($sid) -or
+    $rules.Count -ne 1 -or !$rules[0].IdentityReference.Equals($sid) -or
+    $rules[0].AccessControlType -ne $grant.AccessControlType -or $rules[0].FileSystemRights -ne $grant.FileSystemRights -or
+    $rules[0].InheritanceFlags -ne $grant.InheritanceFlags -or $rules[0].PropagationFlags -ne $grant.PropagationFlags) {
+    exit 1
+}
+"#;
     let powershell = std::env::var_os("SystemRoot")
         .map(PathBuf::from)
         .ok_or_else(|| io::Error::new(ErrorKind::NotFound, "cannot locate Windows SystemRoot"))?
         .join("System32/WindowsPowerShell/v1.0/powershell.exe");
     let mut child = Command::new(powershell)
-        .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-            "$ErrorActionPreference='Stop'; $p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::ReadLine())); $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User; $acl=[Security.AccessControl.DirectorySecurity]::new(); $acl.SetOwner($sid); $acl.SetAccessRuleProtection($true,$false); $rule=[Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow'); $acl.AddAccessRule($rule); [IO.Directory]::SetAccessControl($p,$acl)"])
+        .args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            PROTECT,
+        ])
         .creation_flags(0x0800_0000)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())

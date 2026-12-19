@@ -66,6 +66,16 @@ async function ready(upstream, isRunning) {
   throw new Error("PCS 控制面未就绪，请查看上方启动信息。");
 }
 
+function showPairingCode() {
+  // The local command holds the auth lock and rejects an already bound instance.
+  // Keep stdout inherited so the credential never enters the gateway or a URL.
+  console.log("请将下一行配对码复制到本机网页。5 分钟内有效，请勿分享。");
+  const result = spawnSync(binary, ["--config", config, "auth", "pair"], {
+    cwd: root, stdio: ["ignore", "inherit", "inherit"], windowsHide: true, timeout: 10000,
+  });
+  if (result.status !== 0) console.error("未能生成配对码。已绑定实例请直接使用动态码登录。");
+}
+
 async function main() {
   if (process.versions.node.split(".")[0] !== "26") throw new Error("请先安装 Node.js 26。");
   const { values } = parseArgs({
@@ -125,20 +135,18 @@ async function main() {
     server = serve({ fetch: app.fetch, hostname: host, port });
     await once(server, "listening");
     server.on("error", problem);
+    if (status.bound === false) {
+      // Never auto-issue to redirected output or noninteractive service logs.
+      if (process.stdin.isTTY && process.stdout.isTTY) showPairingCode();
+      console.log("首次绑定请使用验证器扫描网页二维码。需要新配对码时输入 :pair 并按回车。");
+    }
     console.log("PCS WebUI http://" + host + ":" + port + "  " + (values.online ? "在线模式" : "离线模式"));
-    if (!status.bound) console.log("首次使用请在此输入 :pair 并按回车，再在网页填写一次性配对码。");
     console.log("输入 :quit 并按回车可保存并退出。");
     lines = createInterface({ input: process.stdin, crlfDelay: Infinity, terminal: false });
     lines.on("line", (line) => {
       if (finished || stopping) return;
       if (line.trim() === ":quit") return stop();
-      if (line.trim() === ":pair") {
-        const result = spawnSync(binary, ["--config", config, "auth", "pair"], {
-          cwd: root, stdio: ["ignore", "inherit", "inherit"], windowsHide: true, timeout: 10000,
-        });
-        if (result.status !== 0) console.error("未能生成配对码。已绑定实例请直接使用动态码登录。");
-        return;
-      }
+      if (line.trim() === ":pair") return showPairingCode();
       if (!child.stdin.write(line + "\n")) {
         lines.pause();
         child.stdin.once("drain", () => { if (!stopping) lines.resume(); });
