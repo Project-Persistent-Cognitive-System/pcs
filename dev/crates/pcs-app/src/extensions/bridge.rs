@@ -433,13 +433,13 @@ pub(super) async fn dispatch(
                         });
                     }
                     Body::Observe(o) if ports.scoped_observations() => {
-                        let seq = current.as_ref().filter(|r|r.call.scope.is_some() && !r.revoking && r.phase==Phase::Running && r.call.request.task==o.task && o.attachments.is_empty() && b.observe)
-                            .and_then(|r|{
-                                let seq=ports.transcript(r.call.ctx.task_id,&o.content)?;
-                                r.view.as_ref()?.link(seq);
-                                Some(seq)
-                            });
-                        conn.data.try_send(Body::Reply(wire::Reply{id:o.id,ok:seq.is_some(),value_json:serde_json::to_vec(&seq).map_err(|_|"seq")?.into(),error:String::new()})).map_err(|_|"backpressure")?;
+                        let observation = current.as_ref().filter(|r|r.call.scope.is_some() && !r.revoking && r.phase==Phase::Running && r.call.request.task==o.task && o.attachments.is_empty() && b.observe)
+                            .and_then(|r|Some((r.call.ctx.task_id,Arc::downgrade(r.view.as_ref()?))));
+                        if let Some((task,view))=observation {
+                            ports.transcript(task,&o,view)?;
+                        } else {
+                            conn.data.try_send(Body::Reply(wire::Reply{id:o.id,ok:false,value_json:b"null".as_slice().into(),error:String::new()})).map_err(|_|"backpressure")?;
+                        }
                     }
                     service=>{
                         let link=if let Body::Observe(o)=&service {

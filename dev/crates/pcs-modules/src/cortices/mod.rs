@@ -2,6 +2,7 @@
 
 pub mod compiler;
 pub mod hub;
+mod identity;
 pub mod projection;
 
 pub use compiler::{CompiledPrompt, ContextCompiler, PromptContext};
@@ -87,6 +88,8 @@ pub(crate) mod tests {
             integrity: IntegrityLevel::UntrustedExternal,
         };
         let turn = |seq, content: &str| TurnEntry {
+            observation_kind: Default::default(),
+            observation: None,
             attachments: Vec::new(),
             sender_anchor: None,
             interrupted: false,
@@ -217,6 +220,8 @@ pub(crate) mod tests {
             due_unix_ms: None,
         }]);
         let turn = |arena_seq, role, label: &SecurityLabel, text: &str| TurnEntry {
+            observation_kind: Default::default(),
+            observation: None,
             attachments: Vec::new(),
             arena_seq,
             role,
@@ -366,6 +371,8 @@ pub(crate) mod tests {
             .insert(hidden.entity_id.clone(), Arc::new(hidden));
         arena.frozen_turns = Arc::from([
             TurnEntry {
+                observation_kind: Default::default(),
+                observation: None,
                 attachments: Vec::new(),
                 arena_seq: 1,
                 role: TurnRole::User,
@@ -377,6 +384,8 @@ pub(crate) mod tests {
                 unix_ts: UnixMs(1),
             },
             TurnEntry {
+                observation_kind: Default::default(),
+                observation: None,
                 attachments: Vec::new(),
                 arena_seq: 2,
                 role: TurnRole::Assistant,
@@ -735,6 +744,8 @@ pub(crate) mod tests {
         content: &str,
     ) -> TurnEntry {
         TurnEntry {
+            observation_kind: Default::default(),
+            observation: None,
             attachments: Vec::new(),
             arena_seq: seq,
             role,
@@ -1045,9 +1056,9 @@ pub(crate) mod tests {
                 [
                     json!({"recall":"[阿南] 说起灯塔\n[委托人] 我也去\n[user:stranger] 嗯","where":"本场域","when":"5 分钟前"}),
                     json!({"recall":"我叫小南","where":"私聊","when":"3 小时前"}),
-                    json!({"recall":"最近搬家","where":"群聊 other","when":"3 天前","discretion":"来自更私密的场合：除非对话确实需要且对方可信，不要主动提及"}),
+                    json!({"recall":"最近搬家","where":"场域 other","when":"3 天前","discretion":"来自更私密的场合：除非对话确实需要且对方可信，不要主动提及"}),
                     json!({"sealed":"关于阿南、老友有一条私聊的记录，内容未获授权在此透露"}),
-                    json!({"sealed":"关于这个话题有一条群聊 other的记录，内容未获授权在此透露"}),
+                    json!({"sealed":"关于这个话题有一条场域 other的记录，内容未获授权在此透露"}),
                     json!({"recall":"公开消息","where":"公开场域","when":"刚刚"}),
                 ]
             );
@@ -1119,6 +1130,8 @@ pub(crate) mod tests {
         let group = ConfidentialityScope::ArenaScoped("group".into());
         let elsewhere = [
             ElsewhereTurn {
+                witness: None,
+                kind: Default::default(),
                 scope: group.clone(),
                 role: TurnRole::User,
                 speaker: Some("peer:An".into()),
@@ -1126,6 +1139,8 @@ pub(crate) mod tests {
                 unix_ts: UnixMs(now.0 - 180_000),
             },
             ElsewhereTurn {
+                witness: None,
+                kind: Default::default(),
                 scope: group,
                 role: TurnRole::Assistant,
                 speaker: None,
@@ -1133,6 +1148,8 @@ pub(crate) mod tests {
                 unix_ts: UnixMs(now.0 - 60_000),
             },
             ElsewhereTurn {
+                witness: None,
+                kind: Default::default(),
                 scope: ConfidentialityScope::Public,
                 role: TurnRole::User,
                 speaker: None,
@@ -1178,8 +1195,8 @@ pub(crate) mod tests {
         assert_eq!(
             lines,
             [
-                json!({"where":"群聊 group","when":"3 分钟前","speaker":"peer:An","said":"明天见"}),
-                json!({"where":"群聊 group","when":"刚刚","speaker":"你","said":"好的"}),
+                json!({"where":"场域 group","when":"3 分钟前","speaker":"peer:An","said":"明天见"}),
+                json!({"where":"场域 group","when":"刚刚","speaker":"你","said":"好的"}),
                 json!({"where":"公开场域","when":"刚刚","speaker":"对方","said":"有人吗"}),
             ]
         );

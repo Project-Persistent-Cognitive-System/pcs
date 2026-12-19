@@ -195,6 +195,7 @@ impl Comms {
         if c.account != account {
             c.recent.clear();
             c.ring = None;
+            c.pending_ring = None;
             c.account = account;
             c.policy = if c.account.is_some() && c.has(ENDPOINT) {
                 c.read_policy(&self.0.root)?

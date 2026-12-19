@@ -86,8 +86,37 @@ pub struct Percept {
     pub unix_ts: UnixMs,
 }
 
+/// Host-classified production path. This does not raise source integrity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ObservationKind {
+    #[default]
+    Direct,
+    Relay,
+    Transcript,
+    Signal,
+    Report,
+}
+
+impl ObservationKind {
+    pub fn direct(&self) -> bool {
+        *self == Self::Direct
+    }
+
+    pub fn provenance(self) -> Option<&'static str> {
+        match self {
+            Self::Direct => None,
+            Self::Relay => Some("转述或引用"),
+            Self::Transcript => Some("通话转写"),
+            Self::Signal => Some("通信信令"),
+            Self::Report => Some("插件报告"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StampedPercept {
+    #[serde(default, skip_serializing_if = "ObservationKind::direct")]
+    pub observation_kind: ObservationKind,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<MediaRef>,
     pub percept_id: Uuid,
@@ -103,6 +132,7 @@ pub struct StampedPercept {
 
 #[derive(Debug, Clone)]
 pub struct ConsciousWave {
+    pub identity: Option<Arc<crate::agency::IdentityEvidence>>,
     /// A reviewed thought may be broadcast without any effect.
     pub deliberation: Option<crate::agency::Deliberation>,
     pub wave_id: Uuid,
@@ -272,6 +302,12 @@ pub enum TurnRole {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TurnEntry {
+    #[serde(default, skip_serializing_if = "ObservationKind::direct")]
+    pub observation_kind: ObservationKind,
+    /// Stable source event if attested by ingress. Absent for generated,
+    /// internal and legacy turns. Never sent as model-authored provenance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observation: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<MediaRef>,
     pub arena_seq: u64,
@@ -310,6 +346,13 @@ pub struct Entity {
 }
 
 impl Entity {
+    /// Imported anchors may already include the medium. Every consumer must
+    /// reserve both spellings, including when checking a live profile edit.
+    pub fn anchor_spellings(&self) -> impl Iterator<Item = String> + '_ {
+        self.hard_anchors
+            .iter()
+            .flat_map(|(medium, raw)| [raw.clone(), format!("{medium}:{raw}")])
+    }
     pub fn visible_facets<'a>(
         &'a self,
         clearance: &'a ConfidentialityScope,
@@ -329,6 +372,32 @@ pub struct ArenaContextSnapshot {
 }
 
 impl ArenaContextSnapshot {
+    /// Only currently mounted senders. An observed fallback cannot shadow a
+    /// registered profile; two matching profiles never select by map order.
+    pub fn speaker<'a>(
+        &'a self,
+        clearance: &'a ConfidentialityScope,
+        anchor: &str,
+    ) -> Option<&'a Entity> {
+        let mut observed = None;
+        let mut registered = None;
+        for entity in self.visible_entities(clearance) {
+            if entity.entity_id.as_ref().starts_with("obs:") {
+                if entity
+                    .hard_anchors
+                    .get("observed")
+                    .is_some_and(|raw| raw == anchor)
+                {
+                    observed = Some(entity.as_ref());
+                }
+            } else if entity.anchor_spellings().any(|s| s == anchor)
+                && registered.replace(entity.as_ref()).is_some()
+            {
+                return None;
+            }
+        }
+        registered.or(observed)
+    }
     /// An observed name is itself derived from a labelled external identity.
     /// Known profiles can expose their public card independently of private facets.
     pub fn visible_entities<'a>(

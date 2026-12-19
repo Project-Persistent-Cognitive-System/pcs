@@ -3,6 +3,7 @@
 mod access;
 mod calls;
 mod endpoints;
+mod inbox;
 use super::{
     bridge::Call,
     check,
@@ -11,6 +12,7 @@ use super::{
 };
 use access::{Peer, Policy};
 use calls::Link;
+pub(super) use inbox::Inbox;
 use pcs_adapters::control_plane::{secure_directory, Operation};
 use pcs_core::{
     action_ctx::ActionContext,
@@ -49,13 +51,16 @@ const MEDIA: &str = "media.v1";
 const MIN: IntegrityLevel = IntegrityLevel::UntrustedExternal;
 type Api<T> = Result<T, u16>;
 
-fn hash(parts: &[&str]) -> String {
+fn digest(parts: &[&str]) -> ring::digest::Digest {
     let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
     for part in parts {
         ctx.update(&(part.len() as u64).to_be_bytes());
         ctx.update(part.as_bytes());
     }
     ctx.finish()
+}
+fn hash(parts: &[&str]) -> String {
+    digest(parts)
         .as_ref()
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -138,9 +143,11 @@ struct Client {
     retired: Option<Uuid>,
     pending: BTreeMap<u64, (&'static str, oneshot::Sender<Value>)>,
     next: u64,
-    recent: VecDeque<String>,
+    incoming: mpsc::Sender<inbox::Delivery>,
+    recent: VecDeque<Uuid>,
     messages: VecDeque<Instant>,
     ring: Option<(String, String)>,
+    pending_ring: Option<Uuid>,
     rate: (Instant, u32),
 }
 impl Client {
@@ -243,9 +250,10 @@ impl Comms {
         calls: mpsc::Sender<Call>,
         voice_action: Option<String>,
         stop: CancellationToken,
-    ) -> WireResult<Registration> {
+    ) -> WireResult<(Registration, mpsc::Receiver<inbox::Delivery>)> {
         let mut r = self.lock();
         check(!r.clients.contains_key(&b.instance), "port_collision")?;
+        let (incoming, events) = mpsc::channel(32);
         let c = Client {
             binding: b.clone(),
             generation,
@@ -263,9 +271,11 @@ impl Comms {
             retired: None,
             pending: Default::default(),
             next: 0,
+            incoming,
             recent: Default::default(),
             messages: Default::default(),
             ring: None,
+            pending_ring: None,
             rate: (Instant::now(), 0),
         };
         let scoped = c.has(ENDPOINT) || c.voice();
@@ -279,7 +289,7 @@ impl Comms {
         if scoped {
             self.refresh(&mut r);
         }
-        Ok(guard)
+        Ok((guard, events))
     }
 }
 impl Drop for Registration {

@@ -83,6 +83,7 @@ mod tests {
             ("hello?", 0.62, Gear::Gear2),
         ] {
             let percepts = [StampedPercept {
+                observation_kind: Default::default(),
                 attachments: Vec::new(),
                 percept_id: Default::default(),
                 arena_key: "public".into(),

@@ -95,7 +95,7 @@ impl Registry {
         c.has(MEDIA)
             && !self.links.values().any(|l| l.voice == v.binding.instance)
             && match op {
-                "dial" => g.dial && c.ring.is_none(),
+                "dial" => g.dial && c.ring.is_none() && c.pending_ring.is_none(),
                 "answer" => g.answer && ringing,
                 _ => false,
             }

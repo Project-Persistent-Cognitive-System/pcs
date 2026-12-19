@@ -1298,14 +1298,25 @@ impl FastState {
     }
 
     fn replace_profile(&mut self, entity: Arc<Entity>) {
-        let id = &entity.entity_id;
-        self.entities.insert(id.clone(), entity.clone());
-        for window in self.windows.values_mut() {
-            if window.snapshot.entities.contains_key(id) {
-                Arc::make_mut(&mut window.snapshot)
-                    .entities
-                    .insert(id.clone(), entity.clone());
-            }
+        self.entities.insert(entity.entity_id.clone(), entity);
+        self.anchors = anchor_index(&self.entities);
+        // Mount the same identity after an administrative change as on restart.
+        // A profile may gain an anchor without having been in the old snapshot.
+        for (arena, window) in &mut self.windows {
+            let snapshot = Arc::make_mut(&mut window.snapshot);
+            snapshot.entities = snapshot
+                .frozen_turns
+                .iter()
+                .filter_map(|turn| {
+                    known_anchor(
+                        &self.entities,
+                        &self.anchors,
+                        arena,
+                        turn.sender_anchor.as_deref()?,
+                    )
+                })
+                .map(|entity| (entity.entity_id.clone(), entity))
+                .collect();
         }
         self.publish();
     }
@@ -1355,17 +1366,15 @@ fn anchor_index(entities: &Entities) -> BTreeMap<String, Option<EntityId>> {
         if entity.entity_id.as_ref().starts_with("obs:") {
             continue;
         }
-        for (medium, anchor) in &entity.hard_anchors {
-            for spelling in [anchor.clone(), format!("{medium}:{anchor}")] {
-                index
-                    .entry(spelling)
-                    .and_modify(|prior| {
-                        if prior.as_ref() != Some(&entity.entity_id) {
-                            *prior = None;
-                        }
-                    })
-                    .or_insert_with(|| Some(entity.entity_id.clone()));
-            }
+        for spelling in entity.anchor_spellings() {
+            index
+                .entry(spelling)
+                .and_modify(|prior| {
+                    if prior.as_ref() != Some(&entity.entity_id) {
+                        *prior = None;
+                    }
+                })
+                .or_insert_with(|| Some(entity.entity_id.clone()));
         }
     }
     index
@@ -1443,7 +1452,7 @@ impl MemoryOrchestrator {
     }
 
     /// Commit an administrative edit and update every mounted reference.
-    /// A conflicting (platform, account) pair returns None before writing.
+    /// Reject ambiguous spellings and attempts to mint or rebind observed IDs.
     pub async fn upsert_profile(
         &self,
         mut entity: Entity,
@@ -1457,16 +1466,22 @@ impl MemoryOrchestrator {
             .map_err(storage_error)?;
         {
             let state = self.fast.lock();
-            if state.entities.values().any(|other| {
-                other.entity_id != entity.entity_id
-                    && entity
-                        .hard_anchors
-                        .iter()
-                        .any(|(platform, value)| other.hard_anchors.get(platform) == Some(value))
+            let previous = state.entities.get(&entity.entity_id);
+            if entity.entity_id.as_ref().starts_with("obs:") {
+                // Descriptive edits are allowed even after registration of
+                // the same anchor. The original local identity is immutable.
+                if !previous.is_some_and(|old| old.hard_anchors == entity.hard_anchors) {
+                    return Ok(None);
+                }
+            } else if entity.anchor_spellings().any(|spelling| {
+                state
+                    .anchors
+                    .get(&spelling)
+                    .is_some_and(|owner| owner.as_ref() != Some(&entity.entity_id))
             }) {
                 return Ok(None);
             }
-            if let Some(previous) = state.entities.get(&entity.entity_id) {
+            if let Some(previous) = previous {
                 for (scope, facet) in &mut entity.scoped_facets {
                     if let Some(prior) = previous.scoped_facets.get(scope).filter(|prior| {
                         prior.trust == facet.trust
@@ -1483,7 +1498,6 @@ impl MemoryOrchestrator {
         let mut state = self.fast.lock();
         state.new_entities.remove(&entity.entity_id);
         state.replace_profile(entity.clone());
-        state.anchors = anchor_index(&state.entities);
         Ok(Some(entity))
     }
 
@@ -1616,6 +1630,8 @@ impl MemoryOrchestrator {
         };
         window.append(
             &[TurnEntry {
+                observation_kind: percept.observation_kind,
+                observation: external.then_some(percept.percept_id),
                 attachments: percept.attachments.clone(),
                 sender_anchor: percept.sender_anchor.clone(),
                 interrupted: false,
@@ -1669,6 +1685,8 @@ impl MemoryOrchestrator {
                 .collect::<String>();
             if !heard.is_empty() {
                 turns.push(TurnEntry {
+                    observation_kind: Default::default(),
+                    observation: None,
                     attachments: Vec::new(),
                     sender_anchor: None,
                     interrupted: receipt.interrupted,
@@ -1687,6 +1705,8 @@ impl MemoryOrchestrator {
             let preview;
             (preview, raw) = sources::tool(&output.content, outcome, &label)?;
             turns.push(TurnEntry {
+                observation_kind: Default::default(),
+                observation: None,
                 attachments: Vec::new(),
                 sender_anchor: None,
                 interrupted: false,
@@ -1918,6 +1938,8 @@ impl MemoryOrchestrator {
         }
         let content = view.to_string();
         let summary = TurnEntry {
+            observation_kind: Default::default(),
+            observation: None,
             attachments: plan
                 .turns
                 .iter()
@@ -2118,13 +2140,17 @@ impl VerifiedTurns {
                     TurnRole::Tool => "tool".into(),
                     TurnRole::Summary => "summary".into(),
                 };
-                format!("[{role}] {}", turn.content)
+                match turn.observation_kind.provenance() {
+                    Some(via) => format!("[{role}] [{via}] {}", turn.content),
+                    None => format!("[{role}] {}", turn.content),
+                }
             })
             .collect::<Vec<_>>()
             .join("\n");
         Some(Self {
             arena: outcome.arena_key.clone(),
             episode_input: StampedPercept {
+                observation_kind: Default::default(),
                 attachments: turns
                     .iter()
                     .flat_map(|turn| turn.attachments.iter().cloned())
@@ -2612,6 +2638,7 @@ mod tests {
 
     fn percept(arena: &ArenaKey, seq: u64) -> StampedPercept {
         StampedPercept {
+            observation_kind: Default::default(),
             attachments: Vec::new(),
             percept_id: Uuid::from_u128(u128::from(seq)),
             arena_key: arena.clone(),

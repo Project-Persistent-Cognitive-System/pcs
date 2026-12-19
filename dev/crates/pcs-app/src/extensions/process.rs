@@ -280,6 +280,7 @@ pub(super) async fn serve(
     } else {
         None
     };
+    let mut inbox = super::communication::Inbox::new(&env.database, &b, stop.clone());
     let mut services = Services {
         arena,
         ingress,
@@ -341,8 +342,9 @@ pub(super) async fn serve(
             conn.control.try_send(Body::Start(wire::Empty{})).map_err(|_|"start")?;
             let (requests,worker)=mpsc::channel(4);
             let replies=conn.data.sender();
-            let ports=env.comms.attach(&b,generation,replies.clone(),calls,voice,stop.clone())?;
+            let (ports,events)=env.comms.attach(&b,generation,replies.clone(),calls,voice,stop.clone())?;
             tokio::select!{
+                event=inbox.run(&ports,events)=>event,
                 service=services.run(worker,replies)=>service,
                 _=child.wait()=>Err("exit"),
                 event=bridge::dispatch(conn,rx,requests,&env,&b,&activation.usage,&ports)=>event,
@@ -360,6 +362,7 @@ pub(super) async fn serve(
         let _ = child.kill().await;
     }
     drop(connection);
+    inbox.drain().await?;
     if let Some(store) = services.store {
         store.drain().await.map_err(|_| "drain")?;
     }

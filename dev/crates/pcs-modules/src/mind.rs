@@ -1295,7 +1295,7 @@ impl MindModule {
             Decision::new(key, wave.trigger_seq, pending, &state.temporal_goals)
         });
         trace.broadcast(wave.wave_id, wave.actions.len(), wave.deliberation.as_ref());
-        if external && decision.is_none() {
+        if external && decision.is_none() && wave.identity.is_none() {
             self.report_decision(trace);
             return;
         }
@@ -1318,6 +1318,9 @@ impl MindModule {
                     g.progress.considered = rev;
                 }
             }
+        }
+        if let Some(evidence) = &wave.identity {
+            agency.consider_identity(evidence, &label.confidentiality, self.wall);
         }
         if let Some(d) = decision {
             let may_initiate = match cue {
@@ -2473,6 +2476,7 @@ mod tests {
         mind.observe_percept(
             &cap,
             &StampedPercept {
+                observation_kind: Default::default(),
                 attachments: Vec::new(),
                 percept_id: Uuid::now_v7(),
                 arena_key: cap.key().clone(),

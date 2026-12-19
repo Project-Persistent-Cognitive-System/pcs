@@ -79,6 +79,7 @@ fn sign(host: &TestHost, action: &ActionDescriptor, args: Value) -> TestResult<U
     host.app
         .control
         .publish(ControlEvent::ConsciousBroadcast(ConsciousWave {
+            identity: None,
             wave_id: Uuid::now_v7(),
             arena_cap: cap,
             effective_label: clearance(),

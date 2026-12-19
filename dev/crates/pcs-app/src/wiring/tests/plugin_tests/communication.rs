@@ -167,6 +167,7 @@ async fn sign(host: &TestHost, action: &str) -> Test<(Uuid, ArenaKey)> {
     host.app
         .control
         .publish(ControlEvent::ConsciousBroadcast(ConsciousWave {
+            identity: None,
             deliberation: None,
             wave_id: Uuid::new_v4(),
             arena_cap: cap,

@@ -41,6 +41,7 @@ fn sign(
 ) -> ConsciousWave {
     let internal = observation.is_none();
     ConsciousWave {
+        identity: None,
         deliberation: reflection.map(|reflection| Deliberation {
             reflection,
             observation,
@@ -52,6 +53,8 @@ fn sign(
         needs_deep_recall: false,
         trigger_seq: seq,
         trigger_tail: Arc::from([TurnEntry {
+            observation_kind: Default::default(),
+            observation: None,
             attachments: Vec::new(),
             arena_seq: seq,
             role: if internal {

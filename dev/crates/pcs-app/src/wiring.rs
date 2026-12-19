@@ -1704,7 +1704,15 @@ impl ControlHostServices {
                         )))
                     })?
                     .map_err(ControlFailure::Backend)?
-                    .ok_or(ControlFailure::Conflict)?;
+                    .ok_or_else(|| {
+                        if entity_id.starts_with("obs:") {
+                            ControlFailure::Invalid(vec![
+                                "观察身份由系统生成，不能新建或更换锚点。跨来源绑定请编辑登记实体。".into(),
+                            ])
+                        } else {
+                            ControlFailure::Conflict
+                        }
+                    })?;
                 Ok(entity_view(&saved, &ConfidentialityScope::PrincipalPrivate))
             }
         }
@@ -3011,6 +3019,16 @@ mod tests {
             apply(conflict_path, &edit).await?.status(),
             StatusCode::CONFLICT
         );
+        // Both spellings are resolvable in memory. A renamed platform key
+        // must not reserve the same speaker under an alternate spelling.
+        for alias in ["dock-18", "cli:dock-18"] {
+            let mut collision = edit.clone();
+            collision["hard_anchors"] = json!({"other": alias});
+            assert_eq!(
+                apply(conflict_path, &collision).await?.status(),
+                StatusCode::CONFLICT
+            );
+        }
         fixture.request(Method::POST,"/control/percept").json(&json!({"arena_key":"public","content":"看到海雀","sender_anchor":"dock-18","as_integrity":"TrustedPeer"})).send().await?.error_for_status()?;
         tokio::time::sleep(Duration::from_millis(5)).await;
         let mut updated = edit.clone();
@@ -4000,6 +4018,7 @@ mod tests {
                 host.app
                     .control
                     .publish(ControlEvent::ConsciousBroadcast(ConsciousWave {
+                        identity: None,
                         deliberation: None,
                         wave_id: Uuid::new_v4(),
                         arena_cap: cap.clone(),
@@ -4204,6 +4223,7 @@ mod tests {
                 host.app
                     .control
                     .publish(ControlEvent::ConsciousBroadcast(ConsciousWave {
+                        identity: None,
                         deliberation: None,
                         wave_id: Uuid::new_v4(),
                         arena_cap: cap.clone(),

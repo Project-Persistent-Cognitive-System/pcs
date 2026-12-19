@@ -116,6 +116,7 @@ mod phase_probe {
                     assert!(matches!(p.origin_class, PerceptOriginClass::InternalDmn));
                     assert!(!mind.poll_idle(&router, &Clock(p.mono_ts.0, p.unix_ts.0))?);
                     let event = ControlEvent::ConsciousBroadcast(ConsciousWave {
+                        identity: None,
                         wave_id: uuid::Uuid::now_v7(),
                         arena_cap: frame.arena_cap,
                         effective_label: p.label.clone(),
@@ -123,6 +124,8 @@ mod phase_probe {
                         needs_deep_recall: false,
                         trigger_seq: p.arena_seq,
                         trigger_tail: Arc::from([TurnEntry {
+                            observation_kind: Default::default(),
+                            observation: None,
                             attachments: p.attachments.clone(),
                             arena_seq: p.arena_seq,
                             role: TurnRole::Summary,

@@ -529,6 +529,8 @@ mod tests {
         let mut h = InteractionHistory::default();
         let a = exposure(&mut h, "one", 10);
         let turn = TurnEntry {
+            observation_kind: Default::default(),
+            observation: None,
             label: a.label.clone(),
             role: TurnRole::Assistant,
             arena_seq: 7,
@@ -540,6 +542,7 @@ mod tests {
             unix_ts: UnixMs(10),
         };
         let mut frame = StampedPercept {
+            observation_kind: Default::default(),
             label: a.label.clone(),
             arena_key: a.arena.clone(),
             arena_seq: 8,

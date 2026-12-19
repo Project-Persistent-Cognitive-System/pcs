@@ -175,7 +175,10 @@ def pack(binary, out, voice_binary):
         repo = f"https://github.com/Project-Persistent-Cognitive-System/pcs-plugin-live-voice/blob/{revision}"
         voice_guide = (VOICE / "README.md").read_text(encoding="utf-8")
         (stage / "plugin-kit/live-voice.md").write_text(
-            voice_guide.replace("](.github/", f"]({repo}/.github/").replace("](LICENSE)", "](live-voice.LICENSE.txt)"), encoding="utf-8", newline="\n")
+            voice_guide.replace("](.github/", f"]({repo}/.github/")
+                       .replace("](manifest.json)", f"]({repo}/manifest.json)")
+                       .replace("](LICENSE)", "](live-voice.LICENSE.txt)"),
+            encoding="utf-8", newline="\n")
         # Copy to break the hard link Cargo creates for a release executable.
         payload = Path(temp) / "payload.exe"
         shutil.copyfile(voice_binary, payload)

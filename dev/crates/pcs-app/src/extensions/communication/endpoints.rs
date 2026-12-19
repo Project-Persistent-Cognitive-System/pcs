@@ -1,4 +1,18 @@
+use super::inbox::Source;
 use super::*;
+use pcs_core::schema::ObservationKind;
+
+fn message_kind(message: &Value) -> ObservationKind {
+    // A producer can mark testimony as derived, but never select its author.
+    if ["quote", "forward"]
+        .iter()
+        .any(|field| !matches!(message[*field], Value::Null | Value::Bool(false)))
+    {
+        ObservationKind::Relay
+    } else {
+        ObservationKind::Direct
+    }
+}
 
 impl Comms {
     /// An ACL change rotates the affected receiver even if the arena name is stable.
@@ -79,56 +93,72 @@ impl Comms {
             });
         }
     }
-    fn perceive(
+    fn enqueue(
         &self,
         c: &mut Client,
         peer: &str,
         sender: &str,
         event: &str,
         text: &str,
-    ) -> Option<u64> {
-        if text.trim().is_empty() || text.len() > 16384 || !c.binding.observe {
-            return None;
+        source: Source,
+    ) -> WireResult<()> {
+        if text.trim().is_empty()
+            || text.len() > 16384
+            || (!c.binding.observe && !matches!(source, Source::Incoming(..)))
+        {
+            return Ok(());
         }
-        let p = c.peers.get(peer)?;
+        let Some(p) = c.peers.get(peer) else {
+            return Ok(());
+        };
         let key = c.arena(p);
-        let cap = self.0.host.arena_registrar.get_active_cap(&key)?;
-        let fingerprint = hash(&[key.as_ref(), event]);
-        if c.recent.contains(&fingerprint) {
-            return None;
+        let Some(cap) = self.0.host.arena_registrar.get_active_cap(&key) else {
+            return Ok(());
+        };
+        let percept_id = match &source {
+            Source::Message(_) => inbox::event_id(&key, "message", event),
+            Source::Incoming(..) => inbox::event_id(&key, "incoming", event),
+            Source::Transcript(receipt) => {
+                inbox::event_id(&key, &format!("voice:{}", receipt.task), event)
+            }
+        };
+        if c.recent.contains(&percept_id) {
+            return Ok(());
         }
         c.messages.retain(|t| t.elapsed() < Duration::from_secs(5));
         if c.messages.len() >= 32 {
-            return None;
+            return Ok(());
         }
+        let percept = Percept {
+            attachments: Vec::new(),
+            percept_id,
+            // The router strips the transport anchor for Signal and Report.
+            sender_anchor: Some(format!("remote:{}", hash(&[key.as_ref(), sender]))),
+            origin_class: PerceptOriginClass::External,
+            label: SecurityLabel {
+                integrity: MIN,
+                confidentiality: cap.clearance().clone(),
+            },
+            content: text.into(),
+            mono_ts: self.0.clock.mono_now(),
+            unix_ts: self.0.clock.unix_now(),
+        };
+        if let Source::Incoming(..) = &source {
+            c.pending_ring = Some(percept_id);
+        }
+        c.incoming
+            .try_send(inbox::Delivery {
+                cap,
+                percept,
+                source,
+            })
+            .map_err(|_| "endpoint_backpressure")?;
         c.messages.push_back(Instant::now());
-        let anchor = hash(&[key.as_ref(), sender]);
-        let frame = self
-            .0
-            .host
-            .percept_router
-            .route(
-                &cap,
-                Percept {
-                    attachments: Vec::new(),
-                    percept_id: Uuid::now_v7(),
-                    sender_anchor: Some(format!("remote:{anchor}")),
-                    origin_class: PerceptOriginClass::External,
-                    label: SecurityLabel {
-                        integrity: MIN,
-                        confidentiality: cap.clearance().clone(),
-                    },
-                    content: text.into(),
-                    mono_ts: self.0.clock.mono_now(),
-                    unix_ts: self.0.clock.unix_now(),
-                },
-            )
-            .ok()?;
         if c.recent.len() >= 512 {
             c.recent.pop_front();
         }
-        c.recent.push_back(fingerprint);
-        Some(frame.arena_seq)
+        c.recent.push_back(percept_id);
+        Ok(())
     }
     pub(super) fn inbound(&self, r: &mut Registry, id: &str, v: &Value) -> WireResult<()> {
         let peer = field(v, "peer")?;
@@ -145,31 +175,40 @@ impl Comms {
                     field(v, "sender")?
                 };
                 let event = field(v, "event")?;
-                self.perceive(
+                self.enqueue(
                     c,
                     peer,
                     sender,
-                    &format!("message:{event}"),
+                    event,
                     v["text"].as_str().ok_or("message")?,
-                );
+                    Source::Message(message_kind(v)),
+                )?;
             }
             "incoming" if g.answer && c.has(MEDIA) => {
                 let call = field(v, "call")?;
-                if c.ring.is_some() || r.links.values().any(|l| l.endpoint == id) {
+                if c.ring.is_some()
+                    || c.pending_ring.is_some()
+                    || r.links.values().any(|l| l.endpoint == id)
+                {
                     return Ok(());
                 }
-                c.ring = Some((peer.into(), call.into()));
-                self.refresh(r);
-                let c = r.clients.get_mut(id).ok_or("endpoint")?;
-                self.perceive(
+                self.enqueue(
                     c,
                     peer,
                     peer,
-                    &format!("incoming:{call}"),
+                    call,
                     "Incoming voice call.",
-                );
+                    Source::Incoming(peer.into(), call.into()),
+                )?;
             }
             "ended" => {
+                if c.pending_ring.is_some_and(|id| {
+                    v["call"]
+                        .as_str()
+                        .is_some_and(|call| id == inbox::event_id(&c.arena(p), "incoming", call))
+                }) {
+                    c.pending_ring = None;
+                }
                 if c.ring
                     .as_ref()
                     .is_some_and(|(who, call)| who == peer && v["call"] == *call)
@@ -199,20 +238,119 @@ impl Comms {
     }
 }
 impl Registration {
-    pub(in crate::extensions) fn transcript(&self, task: Uuid, text: &str) -> Option<u64> {
+    /// Recheck the exact original ticket after storage, including revocation
+    /// followed by regrant to a peer with the same spelling.
+    pub(super) fn publish(&self, item: inbox::Delivery, fresh: bool) -> bool {
+        let inbox::Delivery {
+            cap,
+            percept,
+            source,
+        } = item;
         let mut r = self.comm.lock();
-        let l = r
+        let Some(c) = r.clients.get_mut(&self.id) else {
+            return false;
+        };
+        if c.generation != self.generation {
+            return false;
+        }
+        let authorized = c.has(ENDPOINT) && self.comm.0.verifier.verify(&cap).is_ok();
+        if !authorized {
+            c.recent.retain(|id| id != &percept.percept_id);
+        }
+        let router = &self.comm.0.host.percept_router;
+        match source {
+            Source::Message(origin) => {
+                fresh && authorized && router.route_from(&cap, percept, origin).is_ok()
+            }
+            Source::Incoming(peer, call) => {
+                if c.pending_ring != Some(percept.percept_id) {
+                    // Ended while waiting. Suppress retries of the stale offer.
+                    return true;
+                }
+                c.pending_ring = None;
+                if !fresh || !authorized {
+                    return false;
+                }
+                let observe = c.binding.observe;
+                c.ring = Some((peer, call));
+                self.comm.refresh(&mut r);
+                if !observe
+                    || router
+                        .route_from(&cap, percept, ObservationKind::Signal)
+                        .is_ok()
+                {
+                    return true;
+                }
+                if let Some(c) = r.clients.get_mut(&self.id) {
+                    c.ring = None;
+                }
+                self.comm.refresh(&mut r);
+                false
+            }
+            Source::Transcript(mut receipt) => {
+                if !authorized
+                    || !r
+                        .links
+                        .values()
+                        .any(|l| l.task == receipt.task && l.connected && l.live(&r))
+                {
+                    return false;
+                }
+                let Some(view) = receipt.view.upgrade() else {
+                    return false;
+                };
+                let origin = if receipt.uncertainty {
+                    ObservationKind::Report
+                } else {
+                    ObservationKind::Transcript
+                };
+                let Ok(frame) = router.route_from(&cap, percept, origin) else {
+                    return false;
+                };
+                view.link(frame.arena_seq);
+                receipt.seq = Some(frame.arena_seq);
+                true
+            }
+        }
+    }
+
+    pub(in crate::extensions) fn transcript(
+        &self,
+        task: Uuid,
+        observation: &wire::Observe,
+        view: std::sync::Weak<pcs_modules::cortices::projection::ViewLease>,
+    ) -> WireResult<()> {
+        let mut r = self.comm.lock();
+        let voice = r.clients.get(&self.id).ok_or("stale_voice")?;
+        check(
+            voice.generation == self.generation && voice.voice(),
+            "stale_voice",
+        )?;
+        let ack = inbox::Receipt {
+            task,
+            id: observation.id,
+            uncertainty: observation.uncertainty,
+            view,
+            out: voice.out.clone(),
+            stop: voice.stop.clone(),
+            seq: None,
+        };
+        let Some(l) = r
             .links
             .values()
-            .find(|l| l.voice == self.id && l.task == task && l.connected && l.live(&r))?;
-        let (id, peer) = (l.endpoint.clone(), l.peer.clone());
-        let c = r.clients.get_mut(&id)?;
-        self.comm.perceive(
+            .find(|l| l.voice == self.id && l.task == task && l.connected && l.live(&r))
+        else {
+            return Ok(());
+        };
+        let (endpoint, peer) = (l.endpoint.clone(), l.peer.clone());
+        let c = r.clients.get_mut(&endpoint).ok_or("endpoint")?;
+        self.comm.enqueue(
             c,
             &peer,
             &peer,
-            &format!("voice:{task}:{}", Uuid::now_v7()),
-            text,
+            &observation.id.to_string(),
+            &observation.content,
+            Source::Transcript(ack),
         )
     }
 }
